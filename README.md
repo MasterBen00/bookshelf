@@ -34,6 +34,8 @@ npm run catalog:load -- --local --source gutenberg
 
 Bookshelf runs at [bookshelf.baniamin.com](https://bookshelf.baniamin.com/). The production Worker and its D1 catalog binding are configured in `wrangler.jsonc`.
 
+Cloudflare Workers Builds watches `MasterBen00/bookshelf` on `master`. It runs `npm run build` and then `npx wrangler deploy` on production pushes. Branch previews are disabled. Catalog data and migrations are managed separately from application deployments.
+
 To deploy manually from a clean checkout, run `npm ci` and `npm run deploy`. Apply database migrations separately with `npm run db:migrate:remote` when a release includes a schema change.
 
 To refresh catalog data, run `npm run catalog:sync -- --source all` and then `npm run catalog:load -- --remote`. The loader resumes from its local checkpoint and pauses after two data batches by default. Use `--max-batches 1` when the account has room for only one batch.
