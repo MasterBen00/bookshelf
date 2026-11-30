@@ -1,0 +1,58 @@
+# Bookshelf
+
+Bookshelf brings together public-domain and openly licensed ebooks from Project Gutenberg and Bengali Wikisource. Search by title or author, download EPUBs to My Shelf, and read with adjustable typography and light, sepia, or dark paper. The app saves your position on this device. At the last page, **Finish book** clears the downloaded file and adds the book to your reading history.
+
+## Run locally
+
+Use Node.js 22.18 or newer. Catalog preparation and its tests also need Python 3.10 or newer.
+
+```sh
+npm ci
+npm run db:migrate:local
+npm run dev
+```
+
+Open http://localhost:8787. The migrations seed a featured collection. To open the wider catalog, prepare a fresh source snapshot and import it into the local D1 database. The first Gutenberg refresh downloads its official RDF archive, so allow time and temporary disk space.
+
+```sh
+npm run catalog:sync -- --source all
+npm run catalog:load -- --local
+```
+
+For a Bengali-only refresh, use `--source wikisource`. For an existing Gutenberg archive, add `--gutenberg-file path/to/rdf-files.tar.bz2`. By default each import adds records and updates changed entries. For an incremental refresh, move the last applied snapshot aside and pass its parent folder with `--previous`. To prepare more Bengali text-only EPUB fallbacks, use `--wiki-assets all` and rebuild before deploying.
+
+### Gutenberg snapshot fallback
+
+If the live RDF archive is unavailable, Bookshelf can prepare a provisional Gutenberg catalog by matching EPUB format records from the March 9, 2026 SQLite snapshot with publication rights from the June 25, 2026 rOpenSci export. The app indicates when the catalog contains a provisional snapshot. Run the regular catalog sync when the official archive is available again. [SQLite archive release](https://github.com/GnikDroy/gutenberg_api/releases/tag/1.0.2%2Bdb) · [rOpenSci rights export](https://ropensci.r-universe.dev/gutenbergr/data/gutenberg_metadata/csv)
+
+```sh
+npm run catalog:sync -- --source gutenberg --gutenberg-snapshot .catalog/gutenberg-2026-03-09.sqlite3.xz --gutenberg-rights .catalog/gutenberg-rights-2026-06-25.csv
+npm run catalog:load -- --local --source gutenberg
+```
+
+## Deploy to Cloudflare Workers Free
+
+1. Run `npx wrangler login` and `npx wrangler d1 create bookshelf-catalog`.
+2. Add the returned database ID to the `DB` entry in `wrangler.jsonc`.
+3. Run `npm run db:migrate:remote` and `npm run deploy`. Wrangler prints the `workers.dev` URL.
+4. Run `npm run catalog:sync -- --source all` to prepare the full catalog locally. Load it into production with `npm run catalog:load -- --remote`, which resumes from a local checkpoint and pauses after two data batches by default. Run it again when your account has another daily write allowance.
+
+The design serves a static Next.js export via Workers Static Assets. A separate, small Worker handles `/api/books` and `/api/download`, while D1 stores search records. IndexedDB stores EPUBs and reading progress on the reader’s device, and a service worker caches the app shell. The Worker streams provider EPUBs and serves pre-generated fallbacks where available. Catalog preparation runs outside the Worker.
+
+D1’s free daily allowance applies across the Cloudflare account. A full first import plus search-index writes can take multiple daily batches. The featured library is available during import. Future syncs update changed records. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/)
+
+## Checks
+
+```sh
+npm test
+npm run lint
+npm run typecheck
+npm run build
+npm run deploy:check
+```
+
+To check offline reading, open the built app while connected and download a book. Once its service worker is active, disconnect your browser, reload the reader, and continue reading. At the last page, use **Finish book** and check that the title moves to Finished with the download removed. Reconnect to download it again.
+
+## Book sources
+
+The catalog uses the [Project Gutenberg official metadata feed](https://www.gutenberg.org/ebooks/offline_catalogs.html) and [Bengali Wikisource’s reader-ready category](https://bn.wikisource.org/wiki/বিষয়শ্রেণী:পাঠকের_জন্য_প্রস্তুত). Each entry links to its source edition and rights information. When a provider temporarily cannot supply an edition, Bookshelf offers a retry. The bundled Pride and Prejudice and Jane Eyre EPUBs preserve the complete Project Gutenberg transcriptions and their license statements using GITenberg copies. Cover artwork for featured editions was generated for Bookshelf.

@@ -1,0 +1,361 @@
+.reader {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--reader-paper);
+  color: var(--reader-ink);
+  --reader-forest: #29483b;
+  --reader-line: color-mix(in srgb, var(--reader-ink) 24%, transparent);
+}
+
+.toolbar {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 2fr) 1fr;
+  align-items: center;
+  min-height: 4.25rem;
+  gap: 0.75rem;
+  padding: 0.35rem clamp(0.8rem, 3vw, 2.5rem);
+  background: var(--reader-forest);
+  color: #fff9ec;
+}
+
+.title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: inherit;
+  font-family: "Instrument Serif", "Noto Serif Bengali Variable", Georgia, serif;
+  font-size: clamp(1.35rem, 2.7vw, 2rem);
+  font-weight: 400;
+  line-height: 1.25;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library,
+.tool {
+  color: inherit;
+}
+
+.library {
+  justify-self: start;
+  min-height: 2.75rem;
+  padding-inline: 0.65rem;
+}
+
+.library:hover,
+.tool:hover {
+  background: #ffffff17;
+  color: #fff9ec;
+}
+
+.tools {
+  display: flex;
+  justify-self: end;
+  gap: 0.3rem;
+}
+
+.tool {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.25rem;
+  width: 5.1rem;
+  height: 3.2rem;
+  padding: 0;
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+.tool svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.typeIcon {
+  font-family: Georgia, serif;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.pageArea {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(0.9rem, 4.5vh, 3.5rem) clamp(0.65rem, 5.5vw, 2.5rem) 0.5rem;
+}
+
+.pages {
+  width: min(100%, 44rem);
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+}
+
+.message {
+  position: absolute;
+  top: 42%;
+  display: grid;
+  justify-items: center;
+  gap: 0.9rem;
+  width: min(27rem, 90%);
+  background: var(--reader-paper);
+  text-align: center;
+}
+
+.footer {
+  width: min(calc(100% - 2rem), 44rem);
+  margin-inline: auto;
+  padding-bottom: max(0.15rem, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--reader-line);
+}
+
+.pageControls {
+  display: grid;
+  grid-template-columns: 1fr minmax(3.25rem, 6rem) 1fr;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 4.2rem;
+}
+
+.previous, .next {
+  min-height: 2.75rem;
+  padding-inline: 0.85rem;
+  border-radius: 0.55rem;
+}
+
+.previous {
+  justify-self: start;
+  border-color: var(--reader-line);
+  background: transparent;
+  color: var(--reader-ink);
+}
+
+.previous:hover {
+  background: color-mix(in srgb, var(--reader-ink) 10%, transparent);
+  color: var(--reader-ink);
+}
+
+.next {
+  justify-self: end;
+  background: var(--reader-forest);
+  color: #fff9ec;
+}
+
+.next:hover {
+  background: #3b624f;
+  color: #fff9ec;
+}
+
+.reader[data-theme="dark"] .next {
+  background: #b8cfb5;
+  color: #1e3528;
+}
+
+.reader[data-theme="dark"] .next:hover {
+  background: #d1e2ce;
+}
+
+.progress {
+  display: grid;
+  justify-items: center;
+  gap: 0.36rem;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.progress progress {
+  display: block;
+  width: 100%;
+  height: 0.2rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--reader-line);
+  appearance: none;
+  color: var(--reader-ink);
+}
+
+.progress progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.progress progress::-webkit-progress-value {
+  background: currentColor;
+}
+
+.progress progress::-moz-progress-bar {
+  background: currentColor;
+}
+
+.footerMessage {
+  display: grid;
+  place-items: start center;
+  min-height: 1.8rem;
+  padding-bottom: 0.2rem;
+  text-align: center;
+  font-size: 0.72rem;
+  line-height: 1.25;
+}
+
+.footerMessage p {
+  margin: 0;
+}
+
+.dialog {
+  max-height: calc(100dvh - 2rem);
+  overflow: hidden;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.dialogTitle {
+  font-family: "Instrument Serif", Georgia, serif;
+  font-size: 1.9rem;
+  font-weight: 400;
+}
+
+.contents {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.chapterList {
+  display: grid;
+  gap: 0.2rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.chapterList .chapterList {
+  margin-inline-start: 0.8rem;
+  padding-inline-start: 0.6rem;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.chapter {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.4rem;
+  text-align: start;
+  white-space: normal;
+}
+
+button.chapter:hover,
+.chapter[aria-current] {
+  background: #29483b14;
+}
+
+.emptyContents {
+  margin: 0;
+}
+
+.settings {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+
+.settings legend {
+  padding: 0 0 0.55rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.sizeControl {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.sizeControl output {
+  min-width: 4rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.themeControl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.themeChoice {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 3.2rem;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+  border-radius: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.themeChoice:has(input:checked) {
+  box-shadow: 0 0 0 2px currentColor inset;
+}
+
+.themeChoice:has(input:focus-visible) {
+  outline: 2px solid #50725d;
+  outline-offset: 2px;
+}
+
+.themeChoice input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+@media (max-width: 620px) {
+  .toolbar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    min-height: 3.65rem;
+    gap: 0.25rem;
+    padding-inline: 0.35rem;
+  }
+
+  .library {
+    gap: 0.3rem;
+    padding-inline: 0.45rem;
+    font-size: 0.78rem;
+  }
+
+  .tools {
+    gap: 0;
+  }
+
+  .tool {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .tool span:not(.typeIcon) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 360px) {
+  .previous, .next {
+    gap: 0.3rem;
+    padding-inline: 0.5rem;
+    font-size: 0.78rem;
+  }
+}

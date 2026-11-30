@@ -1,0 +1,11 @@
+/node_modules
+/.next
+/out
+/.wrangler
+/.catalog
+*.tsbuildinfo
+next-env.d.ts
+.env*
+.dev.vars*
+/public/fonts
+__pycache__/

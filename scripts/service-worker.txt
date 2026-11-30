@@ -1,0 +1,55 @@
+const shellCache = __SHELL_CACHE__;
+const shellAssets = __SHELL_ASSETS__;
+const shellPrefix = "bookshelf-shell-";
+
+self.addEventListener("install", (event) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(shellCache);
+    await cache.addAll(shellAssets);
+    await self.skipWaiting();
+  })());
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil((async () => {
+    const previous = (await caches.keys()).filter((key) => key.startsWith(shellPrefix) && key !== shellCache);
+    await Promise.all(previous.slice(0, -1).map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+
+  if (request.mode === "navigate" && url.pathname === "/") {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request);
+        if (response.ok) return response;
+      } catch {
+        // A cached copy is available after the service worker installs.
+      }
+      const cache = await caches.open(shellCache);
+      return (await cache.match("/")) ?? Response.error();
+    })());
+    return;
+  }
+
+  const hashedAsset = url.pathname.startsWith("/_next/static/");
+  if (!hashedAsset && !shellAssets.includes(url.pathname)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(shellCache);
+    const current = await cache.match(url.pathname);
+    if (current) return current;
+    if (hashedAsset) {
+      const versions = await caches.keys();
+      for (const version of versions.filter((key) => key.startsWith(shellPrefix) && key !== shellCache)) {
+        const response = await (await caches.open(version)).match(url.pathname);
+        if (response) return response;
+      }
+    }
+    return fetch(request);
+  })());
+});

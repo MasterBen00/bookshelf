@@ -1,0 +1,67 @@
+import type { Book } from "./catalog"
+
+const gutenbergRights = "https://www.gutenberg.org/policy/license.html"
+const wikimediaRights = "https://creativecommons.org/licenses/by-sa/4.0/"
+
+export const featuredBooks: Book[] = [
+  {
+    id: "bn-98",
+    title: "গীতাঞ্জলি (১৯১৩)",
+    author: "রবীন্দ্রনাথ ঠাকুর",
+    language: "bn",
+    source: "wikisource",
+    sourceUrl: "https://bn.wikisource.org/wiki/গীতাঞ্জলি_(১৯১৩)",
+    rights: wikimediaRights,
+    cover: "/covers/gitanjali.webp",
+    description: "রবীন্দ্রনাথ ঠাকুরের কাব্যসংকলনের ১৯১৩ সালের বাংলা সংস্করণ।",
+    subjects: ["কবিতা", "বাংলা সাহিত্য"],
+  },
+  {
+    id: "g-1342",
+    title: "Pride and Prejudice",
+    author: "Jane Austen",
+    language: "en",
+    source: "gutenberg",
+    sourceUrl: "https://www.gutenberg.org/ebooks/1342",
+    rights: gutenbergRights,
+    cover: "/covers/pride-and-prejudice.webp",
+    description: "Elizabeth Bennet and Mr. Darcy navigate family expectations, reputation, and the cost of trusting first impressions.",
+    subjects: ["Romance", "Social fiction"],
+  },
+  {
+    id: "bn-258",
+    title: "কাবুলিওয়ালা",
+    author: "রবীন্দ্রনাথ ঠাকুর",
+    language: "bn",
+    source: "wikisource",
+    sourceUrl: "https://bn.wikisource.org/wiki/গল্পগুচ্ছ_(প্রথম_খণ্ড)/কাবুলিওয়ালা",
+    rights: wikimediaRights,
+    cover: "/covers/kabuliwala.webp",
+    description: "কলকাতার ছোট্ট মিনি আর এক আফগান ফলবিক্রেতার বন্ধুত্ব নিয়ে রবীন্দ্রনাথ ঠাকুরের ছোটগল্প।",
+    subjects: ["ছোটগল্প", "বাংলা সাহিত্য"],
+  },
+  {
+    id: "g-84",
+    title: "Frankenstein",
+    author: "Mary Shelley",
+    language: "en",
+    source: "gutenberg",
+    sourceUrl: "https://www.gutenberg.org/ebooks/84",
+    rights: gutenbergRights,
+    cover: "/covers/frankenstein.webp",
+    description: "Victor Frankenstein creates a living being and recoils from it, setting both creator and creature on paths that converge in the Arctic.",
+    subjects: ["Gothic fiction", "Science fiction"],
+  },
+  {
+    id: "g-1260",
+    title: "Jane Eyre",
+    author: "Charlotte Brontë",
+    language: "en",
+    source: "gutenberg",
+    sourceUrl: "https://www.gutenberg.org/ebooks/1260",
+    rights: gutenbergRights,
+    cover: "/covers/jane-eyre.webp",
+    description: "An orphan who becomes a governess at Thornfield Hall must weigh love against her independence when a secret comes to light.",
+    subjects: ["Gothic fiction", "Coming of age"],
+  },
+]
