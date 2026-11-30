@@ -4,21 +4,25 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { NavItem } from "epubjs";
 import {
-  ArrowLeft, ArrowRight, Check, ChevronLeft, List, Minus, Plus,
+  ArrowLeft, ArrowRight, BookBookmark, Bookmark, BookOpen, Check, ChevronLeft, List, Minus, Plus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
 import type { Book } from "@/lib/catalog";
+import type { ReadingBookmark } from "@/lib/shelf";
 import { openReader, readerThemes } from "./reader-epub";
-import type { ReaderPreferences, ReaderTheme } from "./reader-epub";
+import type { ReaderPage, ReaderPreferences, ReaderTheme } from "./reader-epub";
 import styles from "./book-reader.module.css";
 
 type ReaderProps = {
   book: Book;
   file: Blob;
   locator: string | undefined;
+  bookmarks: ReadingBookmark[];
+  initialBookmark?: ReadingBookmark;
+  onSetBookmark: (mark: Omit<ReadingBookmark, "createdAt">, saved: boolean) => Promise<void>;
   onProgress: (locator: string, percentage: number) => void;
   onFinish: () => Promise<void>;
   onBack: () => void;
@@ -31,6 +35,7 @@ const fontMin = 14;
 const fontMax = 34;
 const initialPreferences: ReaderPreferences = { fontSize: 20, theme: "light" };
 const themeNames = Object.keys(readerThemes) as ReaderTheme[];
+const bookmarkUnavailable = "This bookmark’s position could not be opened in this edition.";
 
 function getPreferences(): ReaderPreferences {
   try {
@@ -78,20 +83,26 @@ function ContentsList({
   );
 }
 
-export default function BookReader({ book, file, locator, onProgress, onFinish, onBack, onRetry, retrying }: ReaderProps) {
+export default function BookReader({
+  book, file, locator, bookmarks, initialBookmark, onSetBookmark, onProgress, onFinish, onBack, onRetry, retrying,
+}: ReaderProps) {
   const { language, title } = book;
   const pageHost = useRef<HTMLDivElement>(null);
   const reader = useRef<ReturnType<typeof openReader> | null>(null);
+  const bookmarkHeading = useRef<HTMLHeadingElement>(null);
   const isFinishing = useRef(false);
+  const isUpdatingBookmark = useRef(false);
   const [preferences, setPreferences] = useState(getPreferences);
-  const [dialog, setDialog] = useState<"contents" | "typography" | null>(null);
+  const [dialog, setDialog] = useState<"contents" | "bookmarks" | "typography" | null>(null);
   const [toc, setToc] = useState<NavItem[]>([]);
-  const [page, setPage] = useState<{ atStart: boolean; atEnd: boolean; href: string }>();
-  const [percentage, setPercentage] = useState(0);
+  const [page, setPage] = useState<ReaderPage>();
+  const [percentage, setPercentage] = useState(initialBookmark?.percentage ?? 0);
   const [fatalError, setFatalError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [bookmarkError, setBookmarkError] = useState("");
+  const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const [finishing, setFinishing] = useState(false);
-  const currentPreferences = useEffectEvent(() => ({ locator, preferences }));
+  const currentPreferences = useEffectEvent(() => ({ locator, bookmark: initialBookmark, preferences }));
   const navigationDisabled = useEffectEvent(() => dialog !== null || isFinishing.current);
   const saveProgress = useEffectEvent(onProgress);
 
@@ -107,14 +118,15 @@ export default function BookReader({ book, file, locator, onProgress, onFinish, 
       ...currentPreferences(),
       hasOpenDialog: () => navigationDisabled(),
       onContents: setToc,
-      onPage(position, cfi) {
+      onPage(position) {
         setPage(position);
         setActionError("");
         if (position.percentage !== null && !isFinishing.current) {
           setPercentage(position.percentage);
-          saveProgress(cfi, position.percentage);
+          saveProgress(position.locator, position.percentage);
         }
       },
+      onBookmarkUnavailable: () => setBookmarkError(bookmarkUnavailable),
       onError(message, fatal) {
         if (fatal) setFatalError(message);
         else setActionError(message);
@@ -157,24 +169,85 @@ export default function BookReader({ book, file, locator, onProgress, onFinish, 
   const palette = readerThemes[preferences.theme];
   const themeStyle = { "--reader-paper": palette.paper, "--reader-ink": palette.ink } as CSSProperties;
   const isReady = Boolean(page) && !fatalError;
+  const exactBookmark = bookmarks.find((mark) => mark.locator === page?.locator);
+  function matchesPosition(mark: ReadingBookmark) {
+    return Boolean(page?.containsBookmark(mark.locator) &&
+      (!mark.positionFingerprint || mark.positionFingerprint === page.fingerprintBookmark(mark.locator)));
+  }
+  const exactBookmarkMatches = exactBookmark && matchesPosition(exactBookmark);
+  const currentBookmark = exactBookmarkMatches ? exactBookmark : bookmarks.find(matchesPosition);
+  const chapterLabel = page?.chapter?.label.trim();
+  const footerError = actionError || (dialog !== "bookmarks" ? bookmarkError : "");
+
+  async function runBookmarkAction(action: () => Promise<void>) {
+    if (isUpdatingBookmark.current) return;
+    isUpdatingBookmark.current = true;
+    setBookmarkBusy(true);
+    setBookmarkError("");
+    try {
+      await action();
+    } finally {
+      isUpdatingBookmark.current = false;
+      setBookmarkBusy(false);
+    }
+  }
+
+  async function updateBookmark(mark: Omit<ReadingBookmark, "createdAt">, saved: boolean, fromList = false) {
+    await runBookmarkAction(async () => {
+      try {
+        await onSetBookmark(mark, saved);
+        if (fromList) bookmarkHeading.current?.focus();
+      } catch {
+        setBookmarkError(saved ? "The bookmark could not be saved. Try again." : "The bookmark could not be removed. Try again.");
+      }
+    });
+  }
+
+  function toggleBookmark() {
+    if (!page) return;
+    if (currentBookmark) {
+      void updateBookmark(currentBookmark, false);
+    } else if (exactBookmark) {
+      setBookmarkError("A bookmark from another edition uses this position. Remove it from Bookmarks to save this page.");
+    } else {
+      void updateBookmark({
+        bookId: book.id,
+        locator: page.locator,
+        percentage,
+        label: chapterLabel,
+        positionFingerprint: page.fingerprintBookmark(page.locator),
+      }, true);
+    }
+  }
+
+  async function openBookmark(mark: ReadingBookmark) {
+    await runBookmarkAction(async () => {
+      const session = reader.current;
+      const opened = await session?.goToBookmark(mark);
+      if (reader.current !== session) return;
+      if (opened) setDialog((value) => value === "bookmarks" ? null : value);
+      else setBookmarkError(bookmarkUnavailable);
+    });
+  }
 
   return (
     <main className={styles.reader} data-theme={preferences.theme} style={themeStyle} aria-label="Book reader">
       <header className={styles.toolbar}>
-        <Button variant="ghost" className={styles.library} onClick={onBack} disabled={finishing}>
+        <Button variant="ghost" className={styles.library} aria-label="Library" title="Library" onClick={onBack} disabled={finishing}>
+          <span className={styles.libraryMark} aria-hidden="true"><BookOpen /></span>
           <ChevronLeft aria-hidden="true" />
-          <span>Library</span>
+          <span className={styles.toolbarLabel}>Library</span>
         </Button>
         <h1 className={styles.title} lang={language} title={title}>{title}</h1>
         <div className={styles.tools}>
           <Dialog open={dialog === "contents"} onOpenChange={(open) => setDialog(open ? "contents" : null)}>
             <DialogTrigger asChild>
-              <Button variant="ghost" className={styles.tool} aria-label="Contents" disabled={!isReady || finishing}>
+              <Button variant="ghost" className={styles.tool} aria-label="Contents" title="Contents" disabled={!isReady || finishing}>
                 <List aria-hidden="true" />
-                <span>Contents</span>
+                <span className={styles.toolbarLabel}>Contents</span>
               </Button>
             </DialogTrigger>
-            <DialogContent className={styles.dialog}>
+            <DialogContent className={styles.dialog} style={themeStyle}>
               <DialogHeader>
                 <DialogTitle className={styles.dialogTitle}>Contents</DialogTitle>
                 <DialogDescription>Jump to a section of the book.</DialogDescription>
@@ -183,7 +256,7 @@ export default function BookReader({ book, file, locator, onProgress, onFinish, 
                 <nav className={styles.contents} lang={language} aria-label="Table of contents">
                   <ContentsList
                     items={toc}
-                    currentHref={page?.href}
+                    currentHref={page?.chapter?.href ?? page?.href}
                     onSelect={(href) => {
                       reader.current?.goTo(href);
                       setDialog(null);
@@ -193,14 +266,67 @@ export default function BookReader({ book, file, locator, onProgress, onFinish, 
               ) : <p className={styles.emptyContents}>This edition has no table of contents.</p>}
             </DialogContent>
           </Dialog>
-          <Dialog open={dialog === "typography"} onOpenChange={(open) => setDialog(open ? "typography" : null)}>
+          <Button
+            type="button"
+            variant="ghost"
+            className={styles.tool}
+            aria-label="Bookmark this page"
+            aria-pressed={Boolean(currentBookmark)}
+            aria-disabled={bookmarkBusy}
+            title={currentBookmark ? "Remove bookmark from this page" : "Bookmark this page"}
+            disabled={!isReady || finishing}
+            onClick={toggleBookmark}
+          >
+            <Bookmark aria-hidden="true" fill={currentBookmark ? "currentColor" : "none"} />
+          </Button>
+          <Dialog open={dialog === "bookmarks"} onOpenChange={(open) => {
+            setBookmarkError("");
+            setDialog(open ? "bookmarks" : null);
+          }}>
             <DialogTrigger asChild>
-              <Button variant="ghost" className={styles.tool} aria-label="Typography" disabled={!isReady || finishing}>
-                <span aria-hidden="true" className={styles.typeIcon}>Aa</span>
-                <span>Typography</span>
+              <Button variant="ghost" className={styles.tool} aria-label="Bookmarks" title="Bookmarks" disabled={!isReady || finishing}>
+                <BookBookmark aria-hidden="true" />
+                <span className={styles.toolbarLabel}>Bookmarks</span>
               </Button>
             </DialogTrigger>
-            <DialogContent className={styles.dialog}>
+            <DialogContent className={styles.dialog} style={themeStyle}>
+              <DialogHeader>
+                <DialogTitle ref={bookmarkHeading} tabIndex={-1} className={styles.dialogTitle}>Bookmarks</DialogTitle>
+                <DialogDescription>Jump to a saved page or remove it.</DialogDescription>
+              </DialogHeader>
+              <div className={styles.contents}>
+                {bookmarkError && <p className={styles.bookmarkError} role="alert">{bookmarkError}</p>}
+                {bookmarks.length ? (
+                  <ul className={styles.bookmarkList} role="list" aria-label="Saved pages">
+                    {bookmarks.map((mark) => (
+                      <li className={styles.bookmarkRow} key={mark.locator}>
+                        <button
+                          type="button"
+                          className={styles.bookmarkJump}
+                          aria-current={mark === currentBookmark ? "location" : undefined}
+                          aria-disabled={bookmarkBusy}
+                          onClick={() => void openBookmark(mark)}
+                        >
+                          {mark.label && <span lang={language}>{mark.label}</span>}
+                          <span className={styles.bookmarkPosition}>{mark.percentage}% through the book</span>
+                        </button>
+                        <Button variant="ghost" className={styles.bookmarkRemove} aria-disabled={bookmarkBusy} onClick={() => void updateBookmark(mark, false, true)}>
+                          Remove<span className="sr-only"> bookmark at {mark.percentage}%</span>
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className={styles.emptyContents}>No bookmarks yet.</p>}
+              </div>
+            </DialogContent>
+          </Dialog>
+          <Dialog open={dialog === "typography"} onOpenChange={(open) => setDialog(open ? "typography" : null)}>
+            <DialogTrigger asChild>
+              <Button variant="ghost" className={styles.tool} aria-label="Typography" title="Typography" disabled={!isReady || finishing}>
+                <span aria-hidden="true" className={styles.typeIcon}>Aa</span>
+              </Button>
+            </DialogTrigger>
+            <DialogContent className={styles.dialog} style={themeStyle}>
               <DialogHeader>
                 <DialogTitle className={styles.dialogTitle}>Typography</DialogTitle>
                 <DialogDescription>Adjust the text size and page color.</DialogDescription>
@@ -271,25 +397,26 @@ export default function BookReader({ book, file, locator, onProgress, onFinish, 
       </div>
 
       <footer className={styles.footer}>
-        <div className={styles.pageControls} role="group" aria-label="Reading controls">
+        <div className={styles.pageControls} data-last-page={page?.atEnd || undefined} role="group" aria-label="Reading controls">
           <Button
-            variant="outline"
+            variant="ghost"
             className={styles.previous}
+            aria-label="Previous page"
             disabled={!isReady || page?.atStart || finishing}
             onClick={() => reader.current?.turnPage("prev")}
           >
             <ArrowLeft aria-hidden="true" />
-            Previous
           </Button>
           <div className={styles.progress}>
-            <span aria-hidden="true">{isReady ? `${percentage}%` : "—"}</span>
+            {chapterLabel && <span className={styles.chapterLabel} lang={language} title={chapterLabel}>{chapterLabel}</span>}
             <progress aria-label="Reading progress" max={100} value={isReady ? percentage : 0} />
+            <span aria-hidden="true">{isReady ? `${percentage}%` : "—"}</span>
           </div>
           {page?.atEnd ? (
             <Button
-              className={styles.next}
+              className={styles.finish}
               disabled={finishing}
-              aria-describedby="finish-book-help"
+              aria-describedby={footerError ? undefined : "finish-book-help"}
               onClick={() => void finish()}
             >
               <Check aria-hidden="true" />
@@ -297,17 +424,18 @@ export default function BookReader({ book, file, locator, onProgress, onFinish, 
             </Button>
           ) : (
             <Button
+              variant="ghost"
               className={styles.next}
+              aria-label="Next page"
               disabled={!isReady}
               onClick={() => reader.current?.turnPage("next")}
             >
-              Next
               <ArrowRight aria-hidden="true" />
             </Button>
           )}
         </div>
         <div className={styles.footerMessage}>
-          {actionError ? <p role="alert">{actionError}</p> : page?.atEnd && (
+          {footerError ? <p role="alert">{footerError}</p> : page?.atEnd && (
             <p id="finish-book-help">Finishing removes the download and saves the book in your finished history.</p>
           )}
         </div>

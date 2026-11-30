@@ -1,6 +1,7 @@
-import type { Book, Contents, Location, NavItem, Rendition } from "epubjs";
+import type { Book, Contents, EpubCFI, Location, NavItem, Rendition } from "epubjs";
 import type Section from "epubjs/types/section";
-import { readPagePosition } from "./reader-position";
+import type { ReadingBookmark } from "@/lib/shelf";
+import { canOpenBookmark, fingerprintBookmarkPosition, isBookmarkOnPage, readPagePosition } from "./reader-position";
 
 export const readerThemes = {
   light: { label: "Light", paper: "#f8f6f0", ink: "#242820", link: "#37614c" },
@@ -10,8 +11,15 @@ export const readerThemes = {
 
 export type ReaderTheme = keyof typeof readerThemes;
 export type ReaderPreferences = { fontSize: number; theme: ReaderTheme };
+type BookmarkPosition = Pick<ReadingBookmark, "locator" | "positionFingerprint">;
 
-type ReaderPage = ReturnType<typeof readPagePosition> & { href: string };
+export type ReaderPage = ReturnType<typeof readPagePosition> & {
+  href: string;
+  locator: string;
+  chapter?: NavItem;
+  containsBookmark: (locator: string) => boolean;
+  fingerprintBookmark: (locator: string) => string | undefined;
+};
 
 type ReaderOptions = {
   host: HTMLElement;
@@ -19,10 +27,12 @@ type ReaderOptions = {
   title: string;
   language: string;
   locator: string | undefined;
+  bookmark?: BookmarkPosition;
   preferences: ReaderPreferences;
   hasOpenDialog: () => boolean;
-  onPage: (page: ReaderPage, locator: string) => void;
+  onPage: (page: ReaderPage) => void;
   onContents: (items: NavItem[]) => void;
+  onBookmarkUnavailable: () => void;
   onError: (message: string, fatal: boolean) => void;
 };
 
@@ -140,47 +150,118 @@ function display(rendition: Rendition, target: string | number) {
   });
 }
 
+function indexChapters(book: Book, items: NavItem[], bySection: Map<number, NavItem[]>) {
+  for (const item of items) {
+    const section = item.href && item.label.trim() ? book.section(item.href) : null;
+    if (section) {
+      const chapters = bySection.get(section.index) ?? [];
+      chapters.push(item);
+      bySection.set(section.index, chapters);
+    }
+    if (item.subitems?.length) indexChapters(book, item.subitems, bySection);
+  }
+}
+
+function anchorElement(document: Document, fragment: string) {
+  try {
+    return document.getElementById(decodeURIComponent(fragment));
+  } catch {
+    return document.getElementById(fragment);
+  }
+}
+
 export function openReader(options: ReaderOptions) {
   const { host, title, language, hasOpenDialog, onPage, onContents, onError } = options;
   const preferences = { ...options.preferences };
   let epub: Book | undefined;
   let rendition: Rendition | undefined;
+  let parseCfi: typeof EpubCFI | undefined;
   let opened: Promise<unknown> | undefined;
   let canceled = false;
   let ready = false;
   let current: Location | undefined;
   let readingLocator = options.locator;
   let readableSpine: number[] = [];
+  const chaptersBySection = new Map<number, NavItem[]>();
   let observer: ResizeObserver | undefined;
-  let action = Promise.resolve();
+  let action = Promise.resolve(false);
   let touchStart: { x: number; y: number } | undefined;
-  let lastReport: { locator: string; percentage: number | null } | undefined;
+  let lastReport: { locator: string; end: string; chapter?: NavItem; percentage: number | null } | undefined;
 
   const mount = document.createElement("div");
   host.append(mount);
 
-  function enqueue(operation: (view: Rendition) => Promise<void>) {
-    if (!ready || canceled) return;
+  function enqueue(operation: (view: Rendition) => Promise<void>, reportError = true) {
+    if (!ready || canceled) return Promise.resolve(false);
     action = action.then(async () => {
-      if (canceled || !rendition) return;
+      if (canceled || !rendition) return false;
       await operation(rendition);
       await nextFrame();
+      return !canceled;
     }).catch(() => {
-      if (!canceled) onError("This page could not be displayed. Try again.", false);
+      if (!canceled && reportError) onError("This page could not be displayed. Try again.", false);
+      return false;
     });
+    return action;
+  }
+
+  function currentChapter(view: Rendition, start: Location["start"]) {
+    const chapters = chaptersBySection.get(start.index);
+    if (!chapters) return undefined;
+    const section = view.book.section(start.index);
+    let chapter: NavItem | undefined;
+    let chapterLocator: string | undefined;
+    for (const item of chapters) {
+      const fragment = item.href.split("#")[1];
+      const anchor = fragment && section.document && anchorElement(section.document, fragment);
+      if (!anchor) {
+        chapter ??= item;
+        continue;
+      }
+      const anchorLocator = section.cfiFromElement(anchor);
+      if (view.epubcfi.compare(anchorLocator, start.cfi) <= 0 &&
+          (!chapterLocator || view.epubcfi.compare(anchorLocator, chapterLocator) >= 0)) {
+        chapter = item;
+        chapterLocator = anchorLocator;
+      }
+    }
+    return chapter;
   }
 
   function reportLocation(location: Location) {
-    if (canceled || !location.start?.cfi || !location.end) return;
+    if (canceled || !rendition || !location.start?.cfi || !location.end) return;
     current = location;
     const position = readPagePosition(location.start, location.end, readableSpine);
     const locator = location.start.cfi;
+    const end = location.end.cfi;
     if (position.percentage !== null) readingLocator = locator;
 
-    if (lastReport?.locator === locator && lastReport.percentage === position.percentage) return;
-    lastReport = { locator, percentage: position.percentage };
+    const view = rendition;
+    const chapter = currentChapter(view, location.start);
+    if (lastReport?.locator === locator && lastReport.end === end &&
+        lastReport.percentage === position.percentage && lastReport.chapter === chapter) return;
+    lastReport = { locator, end, chapter, percentage: position.percentage };
+    const pageDocument = view.book.section(location.start.index).document;
+    const cache = new Map<string, string | undefined>();
     ready = true;
-    onPage({ ...position, href: location.start.href }, locator);
+    onPage({
+      ...position,
+      href: location.start.href,
+      locator,
+      chapter,
+      containsBookmark: (bookmark) => isBookmarkOnPage(bookmark, locator, end, view.epubcfi.compare),
+      fingerprintBookmark(bookmark) {
+        if (!pageDocument || !parseCfi) return undefined;
+        if (!cache.has(bookmark)) {
+          try {
+            cache.set(bookmark, fingerprintBookmarkPosition(new parseCfi(bookmark).toRange(pageDocument)));
+          } catch {
+            cache.set(bookmark, undefined);
+          }
+        }
+        return cache.get(bookmark);
+      },
+    });
   }
 
   function turnPage(direction: "next" | "prev") {
@@ -231,9 +312,33 @@ export function openReader(options: ReaderOptions) {
     if (Math.abs(x) >= 50 && Math.abs(x) > Math.abs(y) * 1.5) turnPage(x < 0 ? "next" : "prev");
   }
 
+  async function displayBookmark(view: Rendition, { locator, positionFingerprint }: BookmarkPosition) {
+    if (!(await canOpenBookmark(view.book, locator, positionFingerprint))) throw new Error("Bookmark position is unavailable");
+    if (!canceled) await display(view, locator);
+  }
+
+  async function showInitialPage(view: Rendition, start: number) {
+    if (options.bookmark) {
+      try {
+        await displayBookmark(view, options.bookmark);
+        return;
+      } catch {
+        if (canceled) return;
+        options.onBookmarkUnavailable();
+      }
+    }
+    try {
+      await display(view, options.locator?.startsWith("epubcfi(") ? options.locator : start);
+    } catch (error) {
+      if (!options.locator || canceled) throw error;
+      await display(view, start);
+    }
+  }
+
   async function launch() {
-    const [{ default: createBook }, data] = await Promise.all([import("epubjs"), options.file.arrayBuffer()]);
+    const [{ default: createBook, EpubCFI }, data] = await Promise.all([import("epubjs"), options.file.arrayBuffer()]);
     if (canceled) return;
+    parseCfi = EpubCFI;
     epub = createBook();
     opened = epub.open(data, "binary").then(() => epub?.opened);
     await opened;
@@ -273,17 +378,15 @@ export function openReader(options: ReaderOptions) {
     rendition.on("touchend", handleTouchEnd);
     window.addEventListener("keydown", handleKey);
 
-    void epub.loaded.navigation.then((navigation) => {
-      if (!canceled) onContents(navigation.toc);
+    const book = epub;
+    void book.loaded.navigation.then((navigation) => {
+      if (canceled) return;
+      indexChapters(book, navigation.toc, chaptersBySection);
+      onContents(navigation.toc);
+      if (current) reportLocation(current);
     });
 
-    const start = readableSpine[0];
-    try {
-      await display(rendition, options.locator?.startsWith("epubcfi(") ? options.locator : start);
-    } catch (error) {
-      if (!options.locator || canceled) throw error;
-      await display(rendition, start);
-    }
+    await showInitialPage(rendition, readableSpine[0]);
 
     if (canceled) return;
     observer = new ResizeObserver(() => {
@@ -327,6 +430,9 @@ export function openReader(options: ReaderOptions) {
       enqueue(async (view) => {
         await display(view, href);
       });
+    },
+    goToBookmark(bookmark: BookmarkPosition) {
+      return enqueue((view) => displayBookmark(view, bookmark), false);
     },
     updateStyle,
     close() {

@@ -1,25 +1,47 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { ArrowDownToLine, BookOpen, ExternalLink, Search } from "lucide-react";
+import { BookOpen, Compass, LibraryBig, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { BookCover } from "@/components/book-cover";
+import { BookDetails } from "@/components/book-details";
 import { Discover } from "@/components/discover";
-import { ShelfList } from "@/components/shelf-list";
+import { ReadingNow } from "@/components/reading-now";
+import { ShelfList, type ShelfView } from "@/components/shelf-list";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { Toaster } from "@/components/ui/sonner";
 import type { Book } from "@/lib/catalog";
 import { getNavigation, initialNavigation, readerBookId, subscribeNavigation } from "@/lib/navigation";
-import { completeBook, getReadingCopy, getShelf, saveDownload, saveProgress, type ShelfEntry } from "@/lib/shelf";
+import {
+  completeBook, getBookmarks, getReadingCopy, getSavedBooks, getShelf, removeBookmark,
+  saveBookmark, saveDownload, saveProgress, setBookSaved, shelfUpgradeBlockedEvent, type ReadingBookmark, type ShelfEntry,
+} from "@/lib/shelf";
+import { useColorMode } from "@/lib/theme";
 
 const BookReader = dynamic(() => import("@/components/reader/book-reader"), {
   ssr: false,
   loading: () => <p role="status" className="reader-loading">Opening book…</p>,
 });
 
-type ReadingCopy = { id: string; copy?: { entry: ShelfEntry; file: Blob } };
+type ReadingCopy = { id: string; copy?: { entry: ShelfEntry; file: Blob }; bookmark?: ReadingBookmark };
+type BookmarkInput = Omit<ReadingBookmark, "createdAt">;
+
+const navigation = [
+  { id: "discover", label: "Discover", icon: Compass },
+  { id: "reading-now", label: "Reading Now", icon: BookOpen },
+  { id: "shelf", label: "My Shelf", icon: LibraryBig },
+] as const;
+
+const noBookmarks: ReadingBookmark[] = [];
+
+function notifyShelfChange() {
+  if (!("BroadcastChannel" in window)) return;
+  const updates = new BroadcastChannel("bookshelf-changes");
+  updates.postMessage("changed");
+  updates.close();
+}
 
 function waitForOfflineShell() {
   if (!("serviceWorker" in navigator)) return Promise.resolve(false);
@@ -42,32 +64,75 @@ function waitForOfflineShell() {
 
 export function Bookshelf() {
   const hash = useSyncExternalStore(subscribeNavigation, getNavigation, initialNavigation);
-  const shelfVisible = hash === "#shelf";
+  const shelfView: ShelfView = hash === "#shelf=saved" ? "saved" : hash === "#shelf=finished" ? "finished" : "downloaded";
+  const view = hash === "#reading-now" ? "reading-now" : /^#shelf(?:=saved|=finished)?$/.test(hash) ? "shelf" : "discover";
   const readingId = readerBookId(hash);
+  const theme = useColorMode();
   const searchRef = useRef<HTMLInputElement>(null);
   const focusSearch = useRef(false);
   const downloads = useRef(new Set<string>());
   const detailTrigger = useRef<HTMLButtonElement>(null);
+  const initialBookmark = useRef<ReadingBookmark>(undefined);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
-  const [entries, setEntries] = useState<ShelfEntry[]>();
+  const [shelf, setShelf] = useState<{ entries: ShelfEntry[]; saved: Book[] }>();
   const [reading, setReading] = useState<ReadingCopy>();
   const [detail, setDetail] = useState<Book>();
+  const [bookmarks, setBookmarks] = useState(new Map<string, ReadingBookmark[]>());
+  const bookmarkBookId = readingId ?? detail?.id;
 
-  const refreshShelf = useCallback(() => getShelf().then(setEntries, () => {
-    setEntries([]);
-    toast.error("This browser could not open your shelf.");
-  }), []);
+  const refreshShelf = useCallback(() => Promise.all([getShelf(), getSavedBooks()]).then(
+    ([entries, saved]) => {
+      setShelf({ entries, saved });
+      toast.dismiss(shelfUpgradeBlockedEvent);
+    },
+    () => {
+      setShelf({ entries: [], saved: [] });
+      toast.error("This browser could not open your shelf.", { id: "shelf-error" });
+    },
+  ), []);
+
+  const refreshBookmarks = useCallback(async (bookId: string) => {
+    const items = await getBookmarks(bookId);
+    setBookmarks((stored) => new Map(stored).set(bookId, items));
+  }, []);
 
   useEffect(() => {
-    void refreshShelf();
-    const update = new BroadcastChannel("bookshelf-changes");
-    update.addEventListener("message", refreshShelf);
-    window.addEventListener("focus", refreshShelf);
+    function showUpgradeNotice() {
+      toast.info("Close older Bookshelf tabs to open your updated shelf.", { id: shelfUpgradeBlockedEvent, duration: Infinity });
+    }
+    window.addEventListener(shelfUpgradeBlockedEvent, showUpgradeNotice);
+    return () => window.removeEventListener(shelfUpgradeBlockedEvent, showUpgradeNotice);
+  }, []);
+
+  useEffect(() => {
+    if (!readingId) void refreshShelf();
+  }, [readingId, refreshShelf]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadBookmarks() {
+      if (!bookmarkBookId) return;
+      try {
+        const items = await getBookmarks(bookmarkBookId);
+        if (active) setBookmarks((stored) => new Map(stored).set(bookmarkBookId, items));
+      } catch {
+        if (active) toast.error("Your bookmarks couldn’t be opened.", { id: "bookmark-error" });
+      }
+    }
+    function refresh() {
+      void refreshShelf();
+      void loadBookmarks();
+    }
+    void loadBookmarks();
+    const updates = "BroadcastChannel" in window ? new BroadcastChannel("bookshelf-changes") : undefined;
+    updates?.addEventListener("message", refresh);
+    window.addEventListener("focus", refresh);
     return () => {
-      update.close();
-      window.removeEventListener("focus", refreshShelf);
+      active = false;
+      updates?.close();
+      window.removeEventListener("focus", refresh);
     };
-  }, [refreshShelf]);
+  }, [bookmarkBookId, refreshShelf]);
 
   useEffect(() => {
     if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
@@ -78,32 +143,36 @@ export function Bookshelf() {
   }, []);
 
   useEffect(() => {
-    if (!shelfVisible && !readingId && focusSearch.current) {
+    if (view === "discover" && !readingId && focusSearch.current) {
       focusSearch.current = false;
       searchRef.current?.focus();
     }
-  }, [shelfVisible, readingId]);
+  }, [view, readingId]);
 
   useEffect(() => {
     if (!readingId) return;
     let active = true;
+    const bookmark = initialBookmark.current?.bookId === readingId ? initialBookmark.current : undefined;
     getReadingCopy(readingId).then((copy) => {
-      if (active) setReading({ id: readingId, copy });
+      if (!active) return;
+      toast.dismiss(shelfUpgradeBlockedEvent);
+      initialBookmark.current = undefined;
+      setReading({ id: readingId, copy, bookmark });
     }).catch(() => {
-      if (active) setReading({ id: readingId });
+      if (!active) return;
+      initialBookmark.current = undefined;
+      setReading({ id: readingId });
     });
     return () => { active = false; };
   }, [readingId]);
 
-  useEffect(() => subscribeNavigation(() => setReading(undefined)), []);
+  useEffect(() => subscribeNavigation(() => {
+    setReading(undefined);
+    setDetail(undefined);
+  }), []);
 
   const activeCopy = reading?.id === readingId ? reading?.copy : undefined;
-
-  function notifyShelfChange() {
-    const update = new BroadcastChannel("bookshelf-changes");
-    update.postMessage("changed");
-    update.close();
-  }
+  const marks = bookmarkBookId ? bookmarks.get(bookmarkBookId) : undefined;
 
   async function download(book: Book) {
     if (downloads.current.has(book.id)) return false;
@@ -149,7 +218,31 @@ export function Bookshelf() {
     }
   }
 
-  function openBook(book: Book) {
+  async function setSaved(book: Book, saved: boolean) {
+    try {
+      await setBookSaved(book, saved);
+      await refreshShelf();
+      notifyShelfChange();
+      toast.success(saved ? "Book saved to My Shelf" : "Book removed from Saved");
+    } catch {
+      toast.error("The saved shelf couldn’t be updated.");
+    }
+  }
+
+  const setBookmark = useCallback(async (mark: BookmarkInput, saved: boolean) => {
+    if (saved) await saveBookmark(mark);
+    else await removeBookmark(mark.bookId, mark.locator);
+    await refreshBookmarks(mark.bookId);
+    notifyShelfChange();
+  }, [refreshBookmarks]);
+
+  function showDetails(book: Book, trigger: HTMLButtonElement) {
+    detailTrigger.current = trigger;
+    setDetail(book);
+  }
+
+  function openBook(book: Book, bookmark?: ReadingBookmark) {
+    initialBookmark.current = bookmark;
     setDetail(undefined);
     setReading(undefined);
     window.location.hash = "read=" + book.id;
@@ -159,9 +252,9 @@ export function Bookshelf() {
   async function retryDownload() {
     if (!activeCopy) return;
     const book = activeCopy.entry.book;
-    if (await download(book)) {
+    if (await download(book) && readerBookId(window.location.hash) === book.id) {
       try {
-        setReading({ id: book.id, copy: await getReadingCopy(book.id) });
+        setReading({ id: book.id, copy: await getReadingCopy(book.id), bookmark: reading?.bookmark });
       } catch {
         toast.error("The replacement download couldn’t be opened.");
       }
@@ -175,19 +268,19 @@ export function Bookshelf() {
   }, []);
 
   function openSearch() {
-    if (shelfVisible) {
+    if (view === "discover") {
+      searchRef.current?.focus();
+    } else {
       focusSearch.current = true;
       window.location.hash = "discover";
       window.scrollTo(0, 0);
-    } else {
-      searchRef.current?.focus();
     }
   }
 
   const updateProgress = useCallback((locator: string, percentage: number) => {
     if (!activeCopy) return;
     const { book, revision } = activeCopy.entry;
-    void saveProgress(book.id, locator, percentage, revision).catch(() => {
+    void saveProgress(book.id, locator, percentage, revision).then(notifyShelfChange, () => {
       toast.error("Your reading position couldn’t be saved.", { id: "progress-error" });
     });
   }, [activeCopy]);
@@ -196,28 +289,34 @@ export function Bookshelf() {
     if (!activeCopy) return;
     const removed = await completeBook(activeCopy.entry.book.id, activeCopy.entry.revision);
     await refreshShelf();
+    setReading(undefined);
+    window.location.hash = removed ? "shelf=finished" : "shelf";
+    window.scrollTo(0, 0);
     notifyShelfChange();
     if (removed) {
       toast.success("Book finished", { description: "The download was removed from this device." });
     } else {
       toast.info("This download changed in another tab.");
     }
-    goToShelf();
-  }, [activeCopy, goToShelf, refreshShelf]);
+  }, [activeCopy, refreshShelf]);
 
-  const list = entries ?? [];
+  const list = shelf?.entries ?? [];
+  const saved = shelf?.saved ?? [];
   const downloaded = new Set(list.filter(({ status }) => status === "downloaded").map(({ book }) => book.id));
+  const savedIds = new Set(saved.map(({ id }) => id));
 
-  if (readingId) {
-    return (
-      <>
-        <Toaster theme="light" position="bottom-center" />
-        {activeCopy ? (
+  return (
+    <>
+      {readingId ? (
+        activeCopy ? (
           <BookReader
             key={activeCopy.entry.revision}
             book={activeCopy.entry.book}
             file={activeCopy.file}
             locator={activeCopy.entry.locator}
+            bookmarks={marks ?? noBookmarks}
+            initialBookmark={reading?.bookmark}
+            onSetBookmark={setBookmark}
             onProgress={updateProgress}
             onFinish={finish}
             onBack={goToShelf}
@@ -232,77 +331,75 @@ export function Bookshelf() {
           </main>
         ) : (
           <p role="status" className="reader-loading">Opening book…</p>
-        )}
-      </>
-    );
-  }
-
-  return (
-    <div className="site-frame">
-      <a href="#main" className="skip-link" onClick={(event) => { event.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
-      <header className="site-header">
-        <div className="site-header-content">
-          <a href="#discover" className="wordmark" aria-label="Bookshelf home"><BookOpen strokeWidth={1.5} /> Bookshelf</a>
-          <nav aria-label="Main navigation" className="primary-nav">
-            <a href="#discover" aria-current={!shelfVisible ? "page" : undefined}>Discover</a>
-            <a href="#shelf" aria-current={shelfVisible ? "page" : undefined}>My Shelf</a>
-          </nav>
-          <Button variant="ghost" size="icon" className="header-search" aria-label="Focus catalog search" onClick={openSearch}><Search /></Button>
-        </div>
-      </header>
-
-      {shelfVisible ? (
-        <ShelfList entries={list} busy={entries === undefined} pending={pending} onRead={openBook} onDownload={download} />
+        )
       ) : (
-        <Discover
-          searchRef={searchRef}
-          hasDownload={(id) => downloaded.has(id)}
-          pending={pending}
-          onDownload={download}
-          onRead={openBook}
-          onDetails={(book, trigger) => {
-            detailTrigger.current = trigger;
-            setDetail(book);
-          }}
-        />
-      )}
-
-      <footer className="site-footer">
-        <div>
-          <span><BookOpen size={18} /> Bookshelf</span>
-          <p>Books from <a href="https://www.gutenberg.org/" target="_blank" rel="noreferrer">Project Gutenberg</a> and <a href="https://bn.wikisource.org/" target="_blank" rel="noreferrer">Bengali Wikisource</a>.</p>
-        </div>
-      </footer>
-
-      <Dialog open={!!detail} onOpenChange={(open) => { if (!open) setDetail(undefined); }}>
-        {detail && (
-          <DialogContent className="book-dialog" onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            if (detailTrigger.current?.isConnected) detailTrigger.current.focus();
-          }}>
-            <div className="book-dialog-layout">
-              <BookCover book={detail} />
-              <div className="book-dialog-copy">
-                <DialogHeader>
-                  <DialogTitle lang={detail.language}>{detail.title}</DialogTitle>
-                  <DialogDescription lang={detail.language}>{detail.author || "Author unlisted"}</DialogDescription>
-                </DialogHeader>
-                {detail.description && <p className="book-description" lang={detail.language}>{detail.description}</p>}
-                <a className="source-link detail-rights" href={detail.rights} target="_blank" rel="noreferrer">License information <ExternalLink size={14} /></a>
-                <a className="source-link" href={detail.sourceUrl} target="_blank" rel="noreferrer">View source edition <ExternalLink size={14} /></a>
-                {downloaded.has(detail.id) ? (
-                  <Button onClick={() => openBook(detail)}><BookOpen data-icon="inline-start" /> Read</Button>
-                ) : (
-                  <Button disabled={pending.has(detail.id)} onClick={() => download(detail)}>
-                    <ArrowDownToLine data-icon="inline-start" /> {pending.has(detail.id) ? "Saving…" : "Download EPUB"}
-                  </Button>
-                )}
-              </div>
+        <div className="site-frame">
+          <a href="#main" className="skip-link" onClick={(event) => { event.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
+          <header className="site-header">
+            <div className="site-header-content">
+              <a href="#discover" className="wordmark" aria-label="Bookshelf home"><BookOpen strokeWidth={1.65} /> Bookshelf</a>
+              <nav aria-label="Main navigation" className="primary-nav">
+                {navigation.map(({ id, label, icon: Icon }) => (
+                  <a href={"#" + id} key={id} aria-current={view === id ? "page" : undefined} onClick={() => window.scrollTo(0, 0)}>
+                    <Icon aria-hidden="true" /> {label}
+                  </a>
+                ))}
+              </nav>
+              <Button variant="ghost" className="header-search" onClick={openSearch}><Search aria-hidden="true" /> Find a book</Button>
+              <ThemeToggle />
             </div>
-          </DialogContent>
-        )}
-      </Dialog>
-      <Toaster theme="light" position="bottom-center" />
-    </div>
+          </header>
+
+          <div className="site-content">
+            {view === "shelf" ? (
+              <ShelfList entries={list} saved={saved} view={shelfView} busy={!shelf} pending={pending} onRead={openBook} onDownload={download} onDetails={showDetails} />
+            ) : view === "reading-now" ? (
+              <ReadingNow entries={list} busy={!shelf} onRead={openBook} />
+            ) : (
+              <Discover
+                searchRef={searchRef}
+                hasDownload={(id) => downloaded.has(id)}
+                hasSaved={(id) => savedIds.has(id)}
+                pending={pending}
+                onDownload={download}
+                onRead={openBook}
+                onSetSaved={setSaved}
+                onDetails={showDetails}
+              />
+            )}
+
+            <footer className="site-footer">
+              <div>
+                <p>Books from <a href="https://www.gutenberg.org/" target="_blank" rel="noreferrer">Project Gutenberg</a> and <a href="https://bn.wikisource.org/" target="_blank" rel="noreferrer">Bengali Wikisource</a>.</p>
+              </div>
+            </footer>
+          </div>
+
+          <Dialog open={!!detail} onOpenChange={(open) => { if (!open) setDetail(undefined); }}>
+            {detail && (
+              <BookDetails
+                book={detail}
+                downloaded={downloaded.has(detail.id)}
+                saved={savedIds.has(detail.id)}
+                pending={pending.has(detail.id)}
+                marks={marks}
+                onRestoreFocus={(event) => {
+                  event.preventDefault();
+                  if (detailTrigger.current?.isConnected) detailTrigger.current.focus();
+                  else document.getElementById("main")?.focus();
+                }}
+                onRead={openBook}
+                onDownload={download}
+                onSetSaved={setSaved}
+                onRemoveBookmark={(mark) => {
+                  void setBookmark(mark, false).catch(() => toast.error("The bookmark couldn’t be removed."));
+                }}
+              />
+            )}
+          </Dialog>
+        </div>
+      )}
+      <Toaster theme={theme} position="bottom-center" />
+    </>
   );
 }

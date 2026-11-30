@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readPagePosition } from "../src/components/reader/reader-position.ts";
+import epubCfiModule from "epubjs/lib/epubcfi.js";
+import * as positions from "../src/components/reader/reader-position.ts";
+
+const { default: EpubCFI } = epubCfiModule;
+const { readPagePosition } = positions;
 
 function page(index, number, total) {
   return { index, displayed: { page: number, total } };
@@ -40,4 +44,43 @@ test("a one-page book is ready to finish as soon as it opens", () => {
     atEnd: true,
     percentage: 100,
   });
+});
+
+test("an EPUB bookmark refuses a section that changed identity in a replacement edition", async () => {
+  const epub = {
+    section: () => ({ cfiBase: "/6/8[new-chapter]" }),
+    getRange: () => { throw new Error("The old chapter must not be loaded"); },
+  };
+  assert.equal(await positions.canOpenBookmark(epub, "epubcfi(/6/8[old-chapter]!/4/2/1:8)"), false);
+});
+
+test("an EPUB bookmark needs a resolvable position inside its chapter", async () => {
+  const locator = "epubcfi(/6/8[chapter]!/4/2/1:8)";
+  const section = { cfiBase: "/6/8[chapter]" };
+  assert.equal(await positions.canOpenBookmark({ section: () => section, getRange: async () => null }, locator), false);
+  assert.equal(await positions.canOpenBookmark({
+    section: () => section,
+    getRange: async () => ({ startContainer: {} }),
+  }, locator), true);
+});
+
+test("a bookmark inside a reflowed page counts as bookmarked until its next page boundary", () => {
+  const cfi = new EpubCFI();
+  const pageStart = "epubcfi(/6/8[chapter]!/4/2/1:0)";
+  const pageEnd = "epubcfi(/6/8[chapter]!/4/2/1:10)";
+  assert.equal(positions.isBookmarkOnPage("epubcfi(/6/8[chapter]!/4/2/1:8)", pageStart, pageEnd, cfi.compare), true);
+  assert.equal(positions.isBookmarkOnPage(pageEnd, pageStart, pageEnd, cfi.compare), false);
+  assert.equal(positions.isBookmarkOnPage("epubcfi(/6/8[replacement]!/4/2/1:8)", pageStart, pageEnd, cfi.compare), false);
+});
+
+test("a replacement EPUB cannot open a bookmark whose CFI resolves to different text", async () => {
+  const locator = "epubcfi(/6/8[chapter]!/4/2/1:8)";
+  const section = { cfiBase: "/6/8[chapter]" };
+  const range = (textContent) => ({ startContainer: { nodeType: 3, parentElement: { closest: () => ({ textContent }) } } });
+  const savedFingerprint = positions.fingerprintBookmarkPosition(range("The bookmarked passage."));
+  const inEdition = (text) => ({ section: () => section, getRange: async () => range(text) });
+  assert.ok(savedFingerprint);
+  assert.equal(await positions.canOpenBookmark(inEdition("The bookmarked\n passage."), locator, savedFingerprint), true);
+  assert.equal(await positions.canOpenBookmark(inEdition("A newly inserted passage."), locator, savedFingerprint), false);
+  assert.equal(await positions.canOpenBookmark(inEdition("A newly inserted passage."), locator), true);
 });

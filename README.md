@@ -1,6 +1,6 @@
 # Bookshelf
 
-Bookshelf brings together public-domain and openly licensed ebooks from Project Gutenberg and Bengali Wikisource. Search by title or author, download EPUBs to My Shelf, and read with adjustable typography and light, sepia, or dark paper. The app saves your position on this device. At the last page, **Finish book** clears the downloaded file and adds the book to your reading history.
+Bookshelf brings together public-domain and openly licensed ebooks from Project Gutenberg and Bengali Wikisource. Download EPUBs in My Shelf, save books for later, and use Reading Now to resume. The reader works offline with adjustable typography, page bookmarks, and light, sepia, or dark paper. Bookshelf also has an app-wide dark mode. At the last page, **Finish book** clears the downloaded file and keeps the title and bookmarks in My Shelf.
 
 ## Run locally
 
@@ -54,7 +54,7 @@ npm run build
 npm run deploy:check
 ```
 
-To check offline reading, open the built app while connected and download a book. Once its service worker is active, disconnect your browser, reload the reader, and continue reading. At the last page, use **Finish book** and check that the title moves to Finished with the download removed. Reconnect to download it again.
+To check offline reading, open the built app while connected and download a book. Once its service worker is active, disconnect your browser, reload the app, and resume from Reading Now. Bookmark a page, turn the page, and use the bookmark to return. At the last page, use **Finish book** and open the book from Finished to check that its bookmarks are still listed. Reconnect to download it again.
 
 ## Book sources
 

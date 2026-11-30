@@ -17,6 +17,7 @@ async function optionalFiles(dir) {
 }
 
 const assets = [
+  "out/icon.png",
   ...(await filesUnder("out/_next/static")).filter((path) => /\.(?:js|css|woff2)$/.test(path)),
   ...(await optionalFiles("out/fonts")).filter((path) => path.endsWith(".woff2")),
   ...(await optionalFiles("out/covers")).filter((path) => path.endsWith(".webp")),

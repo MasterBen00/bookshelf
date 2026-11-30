@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownToLine, ArrowRight, BookOpen, ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "lucide-react";
+import { ArrowDownToLine, ArrowRight, Bookmark, BookOpen, ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { BookCover } from "@/components/book-cover";
 import { Button } from "@/components/ui/button";
@@ -23,16 +23,20 @@ const languages: { value: Language; name: string }[] = [
 export function Discover({
   searchRef,
   hasDownload,
+  hasSaved,
   pending,
   onDownload,
   onRead,
+  onSetSaved,
   onDetails,
 }: {
   searchRef: RefObject<HTMLInputElement | null>;
   hasDownload: (id: string) => boolean;
+  hasSaved: (id: string) => boolean;
   pending: ReadonlySet<string>;
   onDownload: (book: Book) => void;
   onRead: (book: Book) => void;
+  onSetSaved: (book: Book, saved: boolean) => void;
   onDetails: (book: Book, trigger: HTMLButtonElement) => void;
 }) {
   const [search, setSearch] = useState("");
@@ -105,8 +109,8 @@ export function Discover({
   return (
     <main className="site-main discover" id="main" tabIndex={-1}>
       <header className="discover-heading">
-        <h1>Find your next read.</h1>
-        <p>Browse free classics in Bengali, English, and more.</p>
+        <h1>Discover</h1>
+        <p>Find your next read in Bengali, English, and beyond.</p>
       </header>
 
       <div className="search-controls">
@@ -190,15 +194,28 @@ export function Discover({
                   <button type="button" className="book-title" onClick={(event) => onDetails(book, event.currentTarget)}>{book.title}</button>
                   {book.author && <p>{book.author}</p>}
                 </div>
-                {hasDownload(book.id) ? (
-                  <Button size="sm" onClick={() => onRead(book)} aria-label={`Read ${book.title}`}>
-                    <BookOpen data-icon="inline-start" /> Read
+                <div className="book-card-actions">
+                  {hasDownload(book.id) ? (
+                    <Button size="sm" onClick={() => onRead(book)} aria-label={`Read ${book.title}`}>
+                      <BookOpen data-icon="inline-start" /> Read
+                    </Button>
+                  ) : (
+                    <Button size="sm" disabled={pending.has(book.id)} onClick={() => onDownload(book)} aria-label={`Download ${book.title}`}>
+                      <ArrowDownToLine data-icon="inline-start" /> {pending.has(book.id) ? "Saving…" : "Download"}
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="book-save"
+                    aria-label={"Save book " + book.title}
+                    aria-pressed={hasSaved(book.id)}
+                    title={hasSaved(book.id) ? "Remove from Saved" : "Save for later"}
+                    onClick={() => onSetSaved(book, !hasSaved(book.id))}
+                  >
+                    <Bookmark fill={hasSaved(book.id) ? "currentColor" : "none"} />
                   </Button>
-                ) : (
-                  <Button size="sm" disabled={pending.has(book.id)} onClick={() => onDownload(book)} aria-label={`Download ${book.title}`}>
-                    <ArrowDownToLine data-icon="inline-start" /> {pending.has(book.id) ? "Saving…" : "Download"}
-                  </Button>
-                )}
+                </div>
               </li>
             ))}
           </ul>
