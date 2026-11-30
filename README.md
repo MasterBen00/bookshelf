@@ -30,12 +30,13 @@ npm run catalog:sync -- --source gutenberg --gutenberg-snapshot .catalog/gutenbe
 npm run catalog:load -- --local --source gutenberg
 ```
 
-## Deploy to Cloudflare Workers Free
+## Production on Cloudflare Workers Free
 
-1. Run `npx wrangler login` and `npx wrangler d1 create bookshelf-catalog`.
-2. Add the returned database ID to the `DB` entry in `wrangler.jsonc`.
-3. Run `npm run db:migrate:remote` and `npm run deploy`. Wrangler prints the `workers.dev` URL.
-4. Run `npm run catalog:sync -- --source all` to prepare the full catalog locally. Load it into production with `npm run catalog:load -- --remote`, which resumes from a local checkpoint and pauses after two data batches by default. Run it again when your account has another daily write allowance.
+Bookshelf runs at [bookshelf.baniamin.com](https://bookshelf.baniamin.com/). The production Worker and its D1 catalog binding are configured in `wrangler.jsonc`.
+
+To deploy manually from a clean checkout, run `npm ci` and `npm run deploy`. Apply database migrations separately with `npm run db:migrate:remote` when a release includes a schema change.
+
+To refresh catalog data, run `npm run catalog:sync -- --source all` and then `npm run catalog:load -- --remote`. The loader resumes from its local checkpoint and pauses after two data batches by default. Use `--max-batches 1` when the account has room for only one batch.
 
 The design serves a static Next.js export via Workers Static Assets. A separate, small Worker handles `/api/books` and `/api/download`, while D1 stores search records. IndexedDB stores EPUBs and reading progress on the reader’s device, and a service worker caches the app shell. The Worker streams provider EPUBs and serves pre-generated fallbacks where available. Catalog preparation runs outside the Worker.
 

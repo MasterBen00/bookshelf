@@ -3,6 +3,9 @@
   "name": "portfolio-bookshelf",
   "main": "worker/index.mjs",
   "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "bookshelf.baniamin.com", "custom_domain": true }],
   "assets": {
     "directory": "./out",
     "binding": "ASSETS",
@@ -12,7 +15,7 @@
     {
       "binding": "DB",
       "database_name": "bookshelf-catalog",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "d7cb403c-b7bd-41b9-8208-a6ddbae18b7f",
       "migrations_dir": "migrations"
     }
   ]
