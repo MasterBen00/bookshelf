@@ -2,21 +2,25 @@
 
 import { ArrowDownToLine, ArrowRight, Bookmark, BookOpen, Check, CloudOff } from "lucide-react";
 import { BookCover } from "@/components/book-cover";
+import { ShelfBackupDialog } from "@/components/shelf-backup";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import type { Book } from "@/lib/catalog";
 import type { ShelfEntry } from "@/lib/shelf";
+import type { ShelfBackup } from "@/lib/shelf-backup";
 
-export type ShelfView = "downloaded" | "saved" | "finished";
+export type ShelfView = "downloaded" | "needs-download" | "saved" | "finished";
 
 const views = [
   { id: "downloaded", label: "Downloaded" },
+  { id: "needs-download", label: "Needs download" },
   { id: "saved", label: "Saved" },
   { id: "finished", label: "Finished" },
 ] as const;
 
 const empty = {
   downloaded: { title: "No downloads yet", description: "Download a book to read it on this device, even offline.", icon: CloudOff },
+  "needs-download": { title: "No books need downloading", description: "Books restored from a backup appear here until you download them.", icon: CloudOff },
   saved: { title: "Nothing saved yet", description: "Use the bookmark icon on a book to save it for later.", icon: Bookmark },
   finished: { title: "No finished books yet", description: "Books you finish appear here with their bookmarks.", icon: Check },
 };
@@ -26,7 +30,7 @@ function readableSize(bytes: number) {
 }
 
 export function ShelfList({
-  entries, saved, view, busy, pending, onRead, onDownload, onDetails,
+  entries, saved, view, busy, pending, onRead, onDownload, onDetails, onRestored,
 }: {
   entries: ShelfEntry[];
   saved: Book[];
@@ -34,11 +38,13 @@ export function ShelfList({
   busy: boolean;
   pending: ReadonlySet<string>;
   onRead: (book: Book) => void;
-  onDownload: (book: Book) => void;
+  onDownload: (book: Book) => Promise<boolean>;
   onDetails: (book: Book, trigger: HTMLButtonElement) => void;
+  onRestored: (backup: ShelfBackup) => void;
 }) {
   const entriesByBook = new Map(entries.map((entry) => [entry.book.id, entry]));
   const books = view === "saved" ? saved : entries.filter(({ status }) => status === view).map(({ book }) => book);
+  const visibleViews = views.filter(({ id }) => id !== "needs-download" || view === id || entries.some(({ status }) => status === id));
   const bytes = view === "downloaded" ? entries.reduce((size, entry) => size + entry.size, 0) : 0;
   const EmptyIcon = empty[view].icon;
 
@@ -47,9 +53,10 @@ export function ShelfList({
       <header className="discover-heading">
         <h1>My Shelf</h1>
         <p>Your downloads, saved books, and finished reads.</p>
+        <ShelfBackupDialog busy={busy} onRestored={onRestored} />
       </header>
       <nav className="shelf-tabs" aria-label="Shelf views">
-        {views.map(({ id, label }) => (
+        {visibleViews.map(({ id, label }) => (
           <a href={id === "downloaded" ? "#shelf" : "#shelf=" + id} key={id} aria-current={view === id ? "page" : undefined}>{label}</a>
         ))}
       </nav>
@@ -62,6 +69,7 @@ export function ShelfList({
             {books.map((book) => {
               const entry = entriesByBook.get(book.id);
               const downloaded = entry?.status === "downloaded";
+              const retained = entry?.status === "finished" && entry.size > 0;
               return (
                 <li key={book.id} className="book-card">
                   <button type="button" className="cover-trigger" onClick={(event) => onDetails(book, event.currentTarget)} aria-label={"Details for " + book.title}>
@@ -71,10 +79,14 @@ export function ShelfList({
                     <button type="button" className="book-title" onClick={(event) => onDetails(book, event.currentTarget)}>{book.title}</button>
                     {book.author && <p>{book.author}</p>}
                   </div>
-                  {downloaded && <div className="shelf-progress card-progress"><Progress value={entry.progress} aria-label={"Reading progress for " + book.title} /><span>{entry.progress}%</span></div>}
-                  {view === "finished" && <p className="finished-status"><Check size={15} aria-hidden="true" /> Download removed</p>}
+                  {entry && entry.status !== "finished" && <div className="shelf-progress card-progress"><Progress value={entry.progress} aria-label={"Reading progress for " + book.title} /><span>{entry.progress}%</span></div>}
+                  {view === "finished" && <p className="finished-status"><Check size={15} aria-hidden="true" /> {retained ? "Download on this device" : "Finished"}</p>}
                   {downloaded ? (
                     <Button size="sm" onClick={() => onRead(book)} aria-label={"Read " + book.title}><BookOpen data-icon="inline-start" /> {entry.locator ? "Resume" : "Read"}</Button>
+                  ) : retained ? (
+                    <Button size="sm" disabled={pending.has(book.id)} onClick={async () => { if (await onDownload(book)) onRead(book); }}>
+                      <BookOpen data-icon="inline-start" /> Read again
+                    </Button>
                   ) : (
                     <Button variant="outline" size="sm" disabled={pending.has(book.id)} onClick={() => onDownload(book)} aria-label={(view === "finished" ? "Download again: " : "Download ") + book.title}>
                       <ArrowDownToLine data-icon="inline-start" /> {pending.has(book.id) ? "Saving…" : view === "finished" ? "Download again" : "Download"}

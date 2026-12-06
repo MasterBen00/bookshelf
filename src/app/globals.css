@@ -200,6 +200,7 @@ a { text-underline-offset: 4px; }
 .site-footer a, .source-link { text-decoration: underline; }
 
 .shelf-page, .reading-page { padding-bottom: 54px; }
+.shelf-backup-trigger { margin-top: 14px; }
 .shelf-tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
 .shelf-tabs a { display: inline-flex; align-items: center; min-height: 43px; padding: 0 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted-foreground); font-size: 14px; }
 .shelf-tabs a:first-child { padding-inline-start: 2px; }

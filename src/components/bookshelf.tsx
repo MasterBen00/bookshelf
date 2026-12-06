@@ -15,10 +15,11 @@ import { Toaster } from "@/components/ui/sonner";
 import type { Book } from "@/lib/catalog";
 import { getNavigation, initialNavigation, readerBookId, subscribeNavigation } from "@/lib/navigation";
 import {
-  completeBook, getBookmarks, getReadingCopy, getSavedBooks, getShelf, removeBookmark,
+  completeBook, getBookmarks, getReadingCopy, getSavedBooks, getShelf, removeBookmark, reuseFinishedDownload,
   saveBookmark, saveDownload, saveProgress, setBookSaved, shelfUpgradeBlockedEvent, type ReadingBookmark, type ShelfEntry,
 } from "@/lib/shelf";
 import { useColorMode } from "@/lib/theme";
+import type { ShelfBackup } from "@/lib/shelf-backup";
 
 const BookReader = dynamic(() => import("@/components/reader/book-reader"), {
   ssr: false,
@@ -64,8 +65,8 @@ function waitForOfflineShell() {
 
 export function Bookshelf() {
   const hash = useSyncExternalStore(subscribeNavigation, getNavigation, initialNavigation);
-  const shelfView: ShelfView = hash === "#shelf=saved" ? "saved" : hash === "#shelf=finished" ? "finished" : "downloaded";
-  const view = hash === "#reading-now" ? "reading-now" : /^#shelf(?:=saved|=finished)?$/.test(hash) ? "shelf" : "discover";
+  const shelfView: ShelfView = hash === "#shelf=saved" ? "saved" : hash === "#shelf=finished" ? "finished" : hash === "#shelf=needs-download" ? "needs-download" : "downloaded";
+  const view = hash === "#reading-now" ? "reading-now" : /^#shelf(?:=saved|=finished|=needs-download)?$/.test(hash) ? "shelf" : "discover";
   const readingId = readerBookId(hash);
   const theme = useColorMode();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -178,10 +179,16 @@ export function Bookshelf() {
     if (downloads.current.has(book.id)) return false;
     downloads.current.add(book.id);
     setPending(new Set(downloads.current));
-    const shellReady = waitForOfflineShell();
     const controller = new AbortController();
-    let downloadTimeout = window.setTimeout(() => controller.abort(), 30_000);
+    let downloadTimeout: number | undefined;
     try {
+      if (await reuseFinishedDownload(book.id)) {
+        await refreshShelf();
+        notifyShelfChange();
+        return true;
+      }
+      const shellReady = waitForOfflineShell();
+      downloadTimeout = window.setTimeout(() => controller.abort(), 30_000);
       const response = await fetch("/api/download?" + new URLSearchParams({ id: book.id }), {
         signal: controller.signal,
         cache: "no-store",
@@ -231,7 +238,7 @@ export function Bookshelf() {
 
   const setBookmark = useCallback(async (mark: BookmarkInput, saved: boolean) => {
     if (saved) await saveBookmark(mark);
-    else await removeBookmark(mark.bookId, mark.locator);
+    else await removeBookmark(mark.bookId, mark.locator, mark.positionFingerprint);
     await refreshBookmarks(mark.bookId);
     notifyShelfChange();
   }, [refreshBookmarks]);
@@ -239,6 +246,14 @@ export function Bookshelf() {
   function showDetails(book: Book, trigger: HTMLButtonElement) {
     detailTrigger.current = trigger;
     setDetail(book);
+  }
+
+  function onShelfRestored(backup: ShelfBackup) {
+    void refreshShelf();
+    notifyShelfChange();
+    if (backup.reading.some(({ status }) => status === "reading")) window.location.hash = "shelf=needs-download";
+    else if (backup.reading.length) window.location.hash = "shelf=finished";
+    else if (backup.saved.length) window.location.hash = "shelf=saved";
   }
 
   function openBook(book: Book, bookmark?: ReadingBookmark) {
@@ -303,6 +318,7 @@ export function Bookshelf() {
   const list = shelf?.entries ?? [];
   const saved = shelf?.saved ?? [];
   const downloaded = new Set(list.filter(({ status }) => status === "downloaded").map(({ book }) => book.id));
+  const retained = new Set(list.filter(({ status, size }) => status === "finished" && size > 0).map(({ book }) => book.id));
   const savedIds = new Set(saved.map(({ id }) => id));
 
   return (
@@ -352,7 +368,7 @@ export function Bookshelf() {
 
           <div className="site-content">
             {view === "shelf" ? (
-              <ShelfList entries={list} saved={saved} view={shelfView} busy={!shelf} pending={pending} onRead={openBook} onDownload={download} onDetails={showDetails} />
+              <ShelfList entries={list} saved={saved} view={shelfView} busy={!shelf} pending={pending} onRead={openBook} onDownload={download} onDetails={showDetails} onRestored={onShelfRestored} />
             ) : view === "reading-now" ? (
               <ReadingNow entries={list} busy={!shelf} onRead={openBook} />
             ) : (
@@ -380,6 +396,7 @@ export function Bookshelf() {
               <BookDetails
                 book={detail}
                 downloaded={downloaded.has(detail.id)}
+                retained={retained.has(detail.id)}
                 saved={savedIds.has(detail.id)}
                 pending={pending.has(detail.id)}
                 marks={marks}

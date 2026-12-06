@@ -11,7 +11,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
 import type { Book } from "@/lib/catalog";
-import type { ReadingBookmark } from "@/lib/shelf";
+import { bookmarkIdentity, type ReadingBookmark } from "@/lib/shelf";
 import { openReader, readerThemes } from "./reader-epub";
 import type { ReaderPage, ReaderPreferences, ReaderTheme } from "./reader-epub";
 import styles from "./book-reader.module.css";
@@ -169,13 +169,12 @@ export default function BookReader({
   const palette = readerThemes[preferences.theme];
   const themeStyle = { "--reader-paper": palette.paper, "--reader-ink": palette.ink } as CSSProperties;
   const isReady = Boolean(page) && !fatalError;
-  const exactBookmark = bookmarks.find((mark) => mark.locator === page?.locator);
   function matchesPosition(mark: ReadingBookmark) {
     return Boolean(page?.containsBookmark(mark.locator) &&
       (!mark.positionFingerprint || mark.positionFingerprint === page.fingerprintBookmark(mark.locator)));
   }
-  const exactBookmarkMatches = exactBookmark && matchesPosition(exactBookmark);
-  const currentBookmark = exactBookmarkMatches ? exactBookmark : bookmarks.find(matchesPosition);
+  const currentBookmark = bookmarks.find((mark) => mark.locator === page?.locator && matchesPosition(mark)) ??
+    bookmarks.find(matchesPosition);
   const chapterLabel = page?.chapter?.label.trim();
   const footerError = actionError || (dialog !== "bookmarks" ? bookmarkError : "");
 
@@ -207,8 +206,6 @@ export default function BookReader({
     if (!page) return;
     if (currentBookmark) {
       void updateBookmark(currentBookmark, false);
-    } else if (exactBookmark) {
-      setBookmarkError("A bookmark from another edition uses this position. Remove it from Bookmarks to save this page.");
     } else {
       void updateBookmark({
         bookId: book.id,
@@ -299,7 +296,7 @@ export default function BookReader({
                 {bookmarks.length ? (
                   <ul className={styles.bookmarkList} role="list" aria-label="Saved pages">
                     {bookmarks.map((mark) => (
-                      <li className={styles.bookmarkRow} key={mark.locator}>
+                      <li className={styles.bookmarkRow} key={bookmarkIdentity(mark)}>
                         <button
                           type="button"
                           className={styles.bookmarkJump}

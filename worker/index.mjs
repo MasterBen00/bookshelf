@@ -34,9 +34,12 @@ function publicBook(row) {
 }
 
 async function search(url, db) {
-  const query = url.searchParams.get('q')?.trim().normalize('NFC').replace(/[\u200c\u200d]/g, '').slice(0, 128) ?? '';
-  const terms = query.match(/[\p{L}\p{N}\p{M}]+/gu)?.slice(0, 12) ?? [];
+  const input = url.searchParams.get('q')?.trim() ?? '';
+  const query = input.normalize('NFC').replace(/[\u200c\u200d]/g, '').slice(0, 128);
+  const terms = (query.match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])
+    .filter((term) => /[\p{L}\p{N}]/u.test(term)).slice(0, 12);
   const page = Math.max(1, Math.min(100000, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1));
+  if (input && !terms.length) return Response.json({ books: [], page, hasMore: false, total: 0 });
   const language = url.searchParams.get('language');
   const source = url.searchParams.get('source');
   const { conditions, params } = filters(language, source, 'books.');

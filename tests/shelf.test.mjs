@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { openDB } from "idb";
 import * as shelf from "../src/lib/shelf.ts";
+import { parseShelfBackup } from "../src/lib/shelf-backup.ts";
 
 const {
   completeBook, getBookmarks, getDownload, getReadingCopy, getSavedBooks, getShelf,
@@ -165,4 +166,90 @@ test("finishing removes the file and preserves a history entry", async () => {
   assert.deepEqual(await getBookmarks(book.id), bookmarks);
   assert.equal(await completeBook(book.id, beforeFinish.entry.revision), false);
   assert.equal((await getDownload(book.id))?.size, 4);
+});
+
+test("restoring a portable shelf preserves metadata and requires re-downloading the EPUB", async () => {
+  const restoredBook = { ...book, id: "bn-8892", rights: "https://creativecommons.org/licenses/by-sa/4.0/" };
+  const done = { ...restoredBook, id: "bn-8893" };
+  const mark = { bookId: restoredBook.id, locator: "epubcfi(/6/4)", percentage: 35, positionFingerprint: "edition-123", createdAt: 100 };
+  const backup = { format: "bookshelf-backup", version: 1, saved: [restoredBook], bookmarks: [mark], reading: [
+    { book: restoredBook, status: "reading", progress: 35, locator: mark.locator, updatedAt: 200 },
+    { book: done, status: "finished", progress: 100, updatedAt: 300 },
+  ] };
+  const portable = parseShelfBackup(JSON.stringify(backup));
+  assert.deepEqual(JSON.parse(JSON.stringify(portable)), backup);
+  await shelf.restoreShelfBackup(portable);
+  assert.ok((await getSavedBooks()).some(({ id }) => id === restoredBook.id));
+  assert.equal(await getReadingCopy(restoredBook.id), undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(await getBookmarks(restoredBook.id))), [mark]);
+  assert.equal((await getShelf()).find(entry => entry.book.id === done.id)?.status, "finished");
+  assert.equal((await getShelf()).find(entry => entry.book.id === restoredBook.id)?.status, "needs-download");
+  await saveDownload(restoredBook, new Blob(["downloaded afterward"]));
+  const copy = await getReadingCopy(restoredBook.id);
+  assert.equal(copy.entry.progress, 35);
+  assert.equal(copy.entry.locator, mark.locator);
+  await shelf.restoreShelfBackup(backup);
+  assert.equal(await (await getDownload(restoredBook.id)).text(), "downloaded afterward");
+  assert.deepEqual(JSON.parse(JSON.stringify(await getBookmarks(restoredBook.id))), [mark]);
+  const exported = await shelf.readShelfBackup();
+  const exportedProgress = exported.reading.find(entry => entry.book.id === restoredBook.id);
+  assert.equal(exportedProgress.progress, 35);
+  assert.equal("revision" in exportedProgress, false);
+  assert.equal("size" in exportedProgress, false);
+});
+
+test("a newer restored position keeps local EPUB data and invalidates stale reader writes", async () => {
+  const local = { ...book, id: "bn-8894" };
+  await saveDownload(local, new Blob(["keep the file"]));
+  const before = (await getReadingCopy(local.id)).entry;
+  await shelf.restoreShelfBackup({ format: "bookshelf-backup", version: 1, saved: [], bookmarks: [], reading: [
+    { book: local, status: "reading", progress: 62, locator: "epubcfi(/6/8)", updatedAt: 600 },
+  ] });
+  await saveProgress(local.id, "epubcfi(/6/4)", 35, before.revision);
+  const after = await getReadingCopy(local.id);
+  assert.equal(after.entry.progress, 62);
+  assert.equal(after.entry.locator, "epubcfi(/6/8)");
+  assert.equal(await after.file.text(), "keep the file");
+});
+
+test("newer finished history is restored over an older reading position and the EPUB can be read again", async () => {
+  const local = { ...book, id: "bn-8896" };
+  await saveDownload(local, new Blob(["previous download"]));
+  const old = (await getReadingCopy(local.id)).entry;
+  await saveProgress(local.id, "epubcfi(/6/8)", 72, old.revision);
+  const progress = (await getReadingCopy(local.id)).entry;
+  await shelf.restoreShelfBackup({ format: "bookshelf-backup", version: 1, saved: [], bookmarks: [], reading: [
+    { book: local, status: "finished", progress: 100, updatedAt: progress.updatedAt + 1 },
+  ] });
+  assert.equal((await getShelf()).find(entry => entry.book.id === local.id)?.status, "finished");
+  assert.equal(await getReadingCopy(local.id), undefined);
+  assert.equal(await (await getDownload(local.id)).text(), "previous download");
+  assert.equal(await shelf.reuseFinishedDownload(local.id), true);
+  const copy = await getReadingCopy(local.id);
+  assert.equal(copy.entry.progress, 0);
+  assert.equal(await copy.file.text(), "previous download");
+});
+
+test("bookmarks with the same CFI from different editions can coexist after restoring a backup", async () => {
+  const original = { bookId: "bn-8897", locator: "epubcfi(/6/2)", percentage: 10, positionFingerprint: "first-edition" };
+  const next = { ...original, percentage: 12, positionFingerprint: "next-edition", createdAt: 100 };
+  await saveBookmark(original);
+  await shelf.restoreShelfBackup(parseShelfBackup(JSON.stringify({
+    format: "bookshelf-backup", version: 1, saved: [], reading: [], bookmarks: [next, { ...original, createdAt: 50 }],
+  })));
+  assert.deepEqual((await getBookmarks(original.bookId)).map(mark => mark.positionFingerprint), ["first-edition", "next-edition"]);
+  await removeBookmark(original.bookId, original.locator, original.positionFingerprint);
+  assert.equal((await getBookmarks(original.bookId))[0].positionFingerprint, "next-edition");
+});
+
+test("backup preview rejects unsafe links, duplicate entries and invalid bookmark data", () => {
+  const local = { ...book, id: "bn-8895", rights: "https://creativecommons.org/licenses/by-sa/4.0/" };
+  const backup = { format: "bookshelf-backup", version: 1, saved: [local], reading: [], bookmarks: [] };
+  for (const invalid of [
+    { saved: [{ ...local, sourceUrl: "javascript:alert(1)" }] },
+    { saved: [local, local] },
+    { bookmarks: [{ bookId: local.id, locator: "not a CFI", percentage: 30, createdAt: 100 }] },
+  ]) {
+    assert.throws(() => parseShelfBackup(JSON.stringify({ ...backup, ...invalid })), /valid Bookshelf backup/);
+  }
 });

@@ -59,6 +59,20 @@ test('filters and pages catalog results without silently dropping later books', 
   assert.equal(result.page, 2);
 });
 
+test('distinguishes browsing from a search that contains only punctuation or marks', async () => {
+  const env = await environment();
+  for (const query of ['?!', '\u200d', '\u0301']) {
+    const response = await api('/api/books?q=' + encodeURIComponent(query), env);
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.deepEqual(result.books, []);
+    assert.equal(result.total, 0);
+    assert.equal(result.hasMore, false);
+  }
+  const browsing = await api('/api/books?q=%20%20', env);
+  assert.equal((await browsing.json()).total, 26);
+});
+
 test('rejects invalid IDs before consulting provider URLs', async () => {
   const response = await api('/api/download?id=https://unrelated.test/book.epub');
   assert.equal(response.status, 400);

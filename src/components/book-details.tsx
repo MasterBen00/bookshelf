@@ -5,19 +5,20 @@ import { BookCover } from "@/components/book-cover";
 import { Button } from "@/components/ui/button";
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Book } from "@/lib/catalog";
-import type { ReadingBookmark } from "@/lib/shelf";
+import { bookmarkIdentity, type ReadingBookmark } from "@/lib/shelf";
 
 export function BookDetails({
-  book, downloaded, saved, pending, marks, onRestoreFocus, onRead, onDownload, onSetSaved, onRemoveBookmark,
+  book, downloaded, retained, saved, pending, marks, onRestoreFocus, onRead, onDownload, onSetSaved, onRemoveBookmark,
 }: {
   book: Book;
   downloaded: boolean;
+  retained: boolean;
   saved: boolean;
   pending: boolean;
   marks?: ReadingBookmark[];
   onRestoreFocus: (event: Event) => void;
   onRead: (book: Book, mark?: ReadingBookmark) => void;
-  onDownload: (book: Book) => void;
+  onDownload: (book: Book) => Promise<boolean>;
   onSetSaved: (book: Book, saved: boolean) => void;
   onRemoveBookmark: (mark: ReadingBookmark) => void;
 }) {
@@ -34,6 +35,10 @@ export function BookDetails({
           <div className="detail-actions">
             {downloaded ? (
               <Button onClick={() => onRead(book)}><BookOpen data-icon="inline-start" /> Read</Button>
+            ) : retained ? (
+              <Button disabled={pending} onClick={async () => { if (await onDownload(book)) onRead(book); }}>
+                <BookOpen data-icon="inline-start" /> Read again
+              </Button>
             ) : (
               <Button disabled={pending} onClick={() => onDownload(book)}>
                 <ArrowDownToLine data-icon="inline-start" /> {pending ? "Saving…" : "Download EPUB"}
@@ -50,15 +55,16 @@ export function BookDetails({
       {marks && marks.length > 0 && (
         <section className="detail-bookmarks" aria-labelledby="bookmark-heading">
           <h3 id="bookmark-heading">Bookmarks</h3>
-          {!downloaded && <p>Download this book to open a bookmarked page.</p>}
+          {!downloaded && !retained && <p>Download this book to open a bookmarked page.</p>}
           <ul>
             {marks.map((mark, index) => (
-              <li key={mark.locator}>
+              <li key={bookmarkIdentity(mark)}>
                 <span className="bookmark-caption">
                   <Bookmark size={15} aria-hidden="true" />
                   <span>{mark.label && <span className="bookmark-detail-label">{mark.label}</span>}<small>{mark.percentage}% through</small></span>
                 </span>
                 {downloaded && <Button variant="outline" size="sm" aria-label={"Open bookmark " + (index + 1)} onClick={() => onRead(book, mark)}>Open</Button>}
+                {retained && <Button variant="outline" size="sm" disabled={pending} aria-label={"Open bookmark " + (index + 1)} onClick={async () => { if (await onDownload(book)) onRead(book, mark); }}>Open</Button>}
                 <Button variant="ghost" size="icon" aria-label={"Remove bookmark " + (index + 1)} onClick={() => onRemoveBookmark(mark)}><Trash2 /></Button>
               </li>
             ))}
