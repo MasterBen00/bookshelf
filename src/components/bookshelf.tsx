@@ -16,7 +16,7 @@ import type { Book } from "@/lib/catalog";
 import { getNavigation, initialNavigation, readerBookId, subscribeNavigation } from "@/lib/navigation";
 import {
   completeBook, getBookmarks, getReadingCopy, getSavedBooks, getShelf, removeBookmark, reuseFinishedDownload,
-  saveBookmark, saveDownload, saveProgress, setBookSaved, shelfUpgradeBlockedEvent, type ReadingBookmark, type ShelfEntry,
+  saveBookmark, saveBookmarkNote, saveDownload, saveProgress, setBookSaved, shelfUpgradeBlockedEvent, type ReadingBookmark, type ShelfEntry,
 } from "@/lib/shelf";
 import { useColorMode } from "@/lib/theme";
 import type { ShelfBackup } from "@/lib/shelf-backup";
@@ -408,6 +408,11 @@ export function Bookshelf() {
                 onRead={openBook}
                 onDownload={download}
                 onSetSaved={setSaved}
+                onSaveBookmarkNote={async (mark, note) => {
+                  await saveBookmarkNote(mark, note);
+                  await refreshBookmarks(mark.bookId);
+                  notifyShelfChange();
+                }}
                 onRemoveBookmark={(mark) => {
                   void setBookmark(mark, false).catch(() => toast.error("The bookmark couldn’t be removed."));
                 }}

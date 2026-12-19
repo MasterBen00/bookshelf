@@ -228,7 +228,11 @@ a { text-underline-offset: 4px; }
 .detail-bookmarks { border-top: 1px solid var(--border); padding-top: 13px; }
 .detail-bookmarks h3 { font: 400 26px/1.05 var(--font-serif); }
 .detail-bookmarks p { color: var(--muted-foreground); font-size: 13px; margin-top: 6px; }
-.detail-bookmarks li { min-width: 0; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--border); padding: 5px 0; }
+.bookmark-note { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
+.bookmark-note-form { flex-basis: 100%; }
+.bookmark-note-form label, .bookmark-note-form textarea { display: block; width: 100%; }
+.bookmark-note-form textarea { padding: .4rem; margin-block: .25rem; border: 1px solid var(--border); border-radius: .35rem; }
+.detail-bookmarks li { flex-wrap: wrap; min-width: 0; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--border); padding: 5px 0; }
 .bookmark-caption { min-width: 0; display: flex; align-items: center; gap: 8px; flex: 1; }
 .bookmark-caption > svg { flex: none; }
 .bookmark-caption small { display: block; color: var(--muted-foreground); font-size: 12px; }

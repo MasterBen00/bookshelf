@@ -18,6 +18,7 @@ export interface ReadingBookmark {
   locator: string;
   percentage: number;
   label?: string;
+  note?: string;
   positionFingerprint?: string;
   createdAt: number;
 }
@@ -198,6 +199,18 @@ export async function saveBookmark(mark: Omit<ReadingBookmark, "createdAt">): Pr
   }
   await Promise.all([
     transaction.store.add({ ...mark, createdAt: Date.now() }, key),
+    transaction.done,
+  ]);
+}
+
+export async function saveBookmarkNote(mark: ReadingBookmark, note: string): Promise<void> {
+  const db = await database();
+  const transaction = db.transaction("editionBookmarks", "readwrite");
+  const key = bookmarkKey(mark);
+  const existing = await transaction.store.get(key);
+  if (!existing) throw new Error("Bookmark was removed");
+  await Promise.all([
+    transaction.store.put({ ...existing, note: note.trim().slice(0, 500) || undefined }, key),
     transaction.done,
   ]);
 }

@@ -72,13 +72,14 @@ function reading(value: unknown): ReadingMetadata {
 
 function bookmark(value: unknown): ReadingBookmark {
   if (!record(value)) throw new Error(invalidBackup);
-  const { bookId, locator: position, percentage: progress, label, positionFingerprint, createdAt } = value;
+  const { bookId, locator: position, percentage: progress, label, note, positionFingerprint, createdAt } = value;
   if (typeof bookId !== "string" || !idPattern.test(bookId) || !locator(position) || !percentage(progress) ||
       !date(createdAt) || (label !== undefined && typeof label !== "string") ||
+      (note !== undefined && (typeof note !== "string" || note.length > 500)) ||
       (positionFingerprint !== undefined && (typeof positionFingerprint !== "string" || !positionFingerprint))) {
     throw new Error(invalidBackup);
   }
-  return { bookId, locator: position, percentage: progress, label, positionFingerprint, createdAt };
+  return { bookId, locator: position, percentage: progress, label, ...(note === undefined ? {} : { note }), positionFingerprint, createdAt };
 }
 
 function readUnique<T>(array: unknown, parse: (value: unknown) => T, key: (value: T) => string) {

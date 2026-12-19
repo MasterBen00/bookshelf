@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { ArrowDownToLine, Bookmark, BookOpen, ExternalLink, Trash2 } from "lucide-react";
 import { BookCover } from "@/components/book-cover";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,7 @@ import type { Book } from "@/lib/catalog";
 import { bookmarkIdentity, type ReadingBookmark } from "@/lib/shelf";
 
 export function BookDetails({
-  book, downloaded, retained, saved, pending, marks, onRestoreFocus, onRead, onDownload, onSetSaved, onRemoveBookmark,
+  book, downloaded, retained, saved, pending, marks, onRestoreFocus, onRead, onDownload, onSetSaved, onRemoveBookmark, onSaveBookmarkNote,
 }: {
   book: Book;
   downloaded: boolean;
@@ -21,7 +22,12 @@ export function BookDetails({
   onDownload: (book: Book) => Promise<boolean>;
   onSetSaved: (book: Book, saved: boolean) => void;
   onRemoveBookmark: (mark: ReadingBookmark) => void;
+  onSaveBookmarkNote: (mark: ReadingBookmark, note: string) => Promise<void>;
 }) {
+  const [editing, setEditing] = useState<string>();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [noteError, setNoteError] = useState(false);
   return (
     <DialogContent className="book-dialog" onCloseAutoFocus={onRestoreFocus}>
       <div className="book-dialog-layout">
@@ -61,11 +67,40 @@ export function BookDetails({
               <li key={bookmarkIdentity(mark)}>
                 <span className="bookmark-caption">
                   <Bookmark size={15} aria-hidden="true" />
-                  <span>{mark.label && <span className="bookmark-detail-label">{mark.label}</span>}<small>{mark.percentage}% through</small></span>
+                  <span>
+                    {mark.label && <span className="bookmark-detail-label">{mark.label}</span>}
+                    <small>{mark.percentage}% through</small>
+                    {mark.note && <span className="bookmark-note">{mark.note}</span>}
+                  </span>
                 </span>
                 {downloaded && <Button variant="outline" size="sm" aria-label={"Open bookmark " + (index + 1)} onClick={() => onRead(book, mark)}>Open</Button>}
                 {retained && <Button variant="outline" size="sm" disabled={pending} aria-label={"Open bookmark " + (index + 1)} onClick={async () => { if (await onDownload(book)) onRead(book, mark); }}>Open</Button>}
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
+                  setEditing(bookmarkIdentity(mark));
+                  setNote(mark.note ?? "");
+                  setNoteError(false);
+                }}>{mark.note ? "Edit note" : "Add note"}</Button>
                 <Button variant="ghost" size="icon" aria-label={"Remove bookmark " + (index + 1)} onClick={() => onRemoveBookmark(mark)}><Trash2 /></Button>
+                {editing === bookmarkIdentity(mark) && (
+                  <form className="bookmark-note-form" onSubmit={async (event) => {
+                    event.preventDefault();
+                    setBusy(true);
+                    setNoteError(false);
+                    try {
+                      await onSaveBookmarkNote(mark, note);
+                      setEditing(undefined);
+                    } catch {
+                      setNoteError(true);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}>
+                    <label>Bookmark note <textarea value={note} disabled={busy} maxLength={500} onChange={event => setNote(event.target.value)} /></label>
+                    <Button size="sm" type="submit" disabled={busy}>Save note</Button>
+                    <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => setEditing(undefined)}>Cancel</Button>
+                    {noteError && <p role="alert">The note couldn’t be saved.</p>}
+                  </form>
+                )}
               </li>
             ))}
           </ul>
