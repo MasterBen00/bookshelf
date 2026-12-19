@@ -207,6 +207,10 @@ a { text-underline-offset: 4px; }
 .shelf-tabs a:hover { color: var(--foreground); }
 .shelf-tabs a[aria-current="page"] { border-color: var(--nav-ink); color: var(--nav-ink); font-weight: 650; }
 .shelf-section .book-grid { margin-top: 15px; }
+.shelf-search { display: grid; gap: 6px; max-width: 420px; margin-bottom: 16px; }
+.shelf-search label { font-size: 14px; font-weight: 600; }
+.shelf-search > div { display: flex; align-items: center; gap: 8px; }
+.shelf-search input { min-width: 0; }
 .shelf-size, .finished-status { color: var(--muted-foreground); font-size: 13px; }
 .shelf-progress { display: flex; align-items: center; gap: 10px; max-width: 320px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .shelf-progress [data-slot="progress"] { background: var(--border); }
