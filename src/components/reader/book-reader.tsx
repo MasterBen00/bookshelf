@@ -4,16 +4,18 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { NavItem } from "epubjs";
 import {
-  ArrowLeft, ArrowRight, BookBookmark, Bookmark, BookOpen, Check, ChevronLeft, List, Minus, Plus,
+  ArrowLeft, ArrowRight, BookBookmark, Bookmark, BookOpen, Check, ChevronLeft, Highlighter, List, Minus, Plus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
 import type { Book } from "@/lib/catalog";
+import { maxHighlightText, type ReadingHighlight } from "@/lib/reading-log";
 import { bookmarkIdentity, type ReadingBookmark } from "@/lib/shelf";
 import { openReader, readerThemes } from "./reader-epub";
-import type { ReaderPage, ReaderPreferences, ReaderTheme } from "./reader-epub";
+import type { ReaderPage, ReaderPreferences, ReaderSelection, ReaderTheme } from "./reader-epub";
+import { useReadingTime } from "./use-reading-time";
 import styles from "./book-reader.module.css";
 
 type ReaderProps = {
@@ -21,8 +23,10 @@ type ReaderProps = {
   file: Blob;
   locator: string | undefined;
   bookmarks: ReadingBookmark[];
+  highlights: ReadingHighlight[];
   initialBookmark?: ReadingBookmark;
   onSetBookmark: (mark: Omit<ReadingBookmark, "createdAt">, saved: boolean) => Promise<void>;
+  onSetHighlight: (highlight: ReadingHighlight, saved: boolean) => Promise<void>;
   onProgress: (locator: string, percentage: number) => void;
   onFinish: () => Promise<void>;
   onBack: () => void;
@@ -36,6 +40,7 @@ const fontMax = 34;
 const initialPreferences: ReaderPreferences = { fontSize: 20, theme: "light" };
 const themeNames = Object.keys(readerThemes) as ReaderTheme[];
 const bookmarkUnavailable = "This bookmark’s position could not be opened in this edition.";
+const highlightUnavailable = "This highlight’s position could not be opened in this edition.";
 
 function getPreferences(): ReaderPreferences {
   try {
@@ -84,7 +89,7 @@ function ContentsList({
 }
 
 export default function BookReader({
-  book, file, locator, bookmarks, initialBookmark, onSetBookmark, onProgress, onFinish, onBack, onRetry, retrying,
+  book, file, locator, bookmarks, highlights, initialBookmark, onSetBookmark, onSetHighlight, onProgress, onFinish, onBack, onRetry, retrying,
 }: ReaderProps) {
   const { language, title } = book;
   const pageHost = useRef<HTMLDivElement>(null);
@@ -102,9 +107,13 @@ export default function BookReader({
   const [bookmarkError, setBookmarkError] = useState("");
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  const [selection, setSelection] = useState<ReaderSelection>();
+  const [highlightStatus, setHighlightStatus] = useState("");
   const currentPreferences = useEffectEvent(() => ({ locator, bookmark: initialBookmark, preferences }));
   const navigationDisabled = useEffectEvent(() => dialog !== null || isFinishing.current);
   const saveProgress = useEffectEvent(onProgress);
+  const markActivity = useReadingTime(Boolean(page) && !fatalError);
+  const reportActivity = useEffectEvent(() => markActivity());
 
   useEffect(() => {
     const host = pageHost.current;
@@ -126,6 +135,8 @@ export default function BookReader({
           saveProgress(position.locator, position.percentage);
         }
       },
+      onSelection: setSelection,
+      onActivity: () => reportActivity(),
       onBookmarkUnavailable: () => setBookmarkError(bookmarkUnavailable),
       onError(message, fatal) {
         if (fatal) setFatalError(message);
@@ -139,6 +150,10 @@ export default function BookReader({
       session.close();
     };
   }, [file, language, title]);
+
+  useEffect(() => {
+    reader.current?.setHighlights(highlights);
+  }, [highlights, file, language, title]);
 
   function changePreferences(update: Partial<ReaderPreferences>) {
     const next = { ...preferences, ...update };
@@ -217,13 +232,48 @@ export default function BookReader({
     }
   }
 
-  async function openBookmark(mark: ReadingBookmark) {
+  async function openBookmark(mark: ReadingBookmark, unavailable = bookmarkUnavailable) {
     await runBookmarkAction(async () => {
       const session = reader.current;
       const opened = await session?.goToBookmark(mark);
       if (reader.current !== session) return;
       if (opened) setDialog((value) => value === "bookmarks" ? null : value);
-      else setBookmarkError(bookmarkUnavailable);
+      else setBookmarkError(unavailable);
+    });
+  }
+
+  async function highlightSelection() {
+    if (!selection) return;
+    await runBookmarkAction(async () => {
+      setActionError("");
+      setHighlightStatus("");
+      try {
+        await onSetHighlight({
+          bookId: book.id,
+          locator: selection.locator,
+          text: selection.text.slice(0, maxHighlightText),
+          percentage,
+          label: chapterLabel,
+          positionFingerprint: selection.positionFingerprint,
+          createdAt: Date.now(),
+        }, true);
+        reader.current?.clearSelection();
+        setSelection(undefined);
+        setHighlightStatus("Highlight saved.");
+      } catch {
+        setActionError("The highlight could not be saved. Try again.");
+      }
+    });
+  }
+
+  async function deleteHighlight(highlight: ReadingHighlight) {
+    await runBookmarkAction(async () => {
+      try {
+        await onSetHighlight(highlight, false);
+        bookmarkHeading.current?.focus();
+      } catch {
+        setBookmarkError("The highlight could not be removed. Try again.");
+      }
     });
   }
 
@@ -289,7 +339,7 @@ export default function BookReader({
             <DialogContent className={styles.dialog} style={themeStyle}>
               <DialogHeader>
                 <DialogTitle ref={bookmarkHeading} tabIndex={-1} className={styles.dialogTitle}>Bookmarks</DialogTitle>
-                <DialogDescription>Jump to a saved page or remove it.</DialogDescription>
+                <DialogDescription>Jump to a saved page or highlight, or remove it.</DialogDescription>
               </DialogHeader>
               <div className={styles.contents}>
                 {bookmarkError && <p className={styles.bookmarkError} role="alert">{bookmarkError}</p>}
@@ -314,6 +364,27 @@ export default function BookReader({
                     ))}
                   </ul>
                 ) : <p className={styles.emptyContents}>No bookmarks yet.</p>}
+                <h3 className={styles.highlightHeading}>Highlights</h3>
+                {highlights.length ? (
+                  <ul className={styles.bookmarkList} role="list" aria-label="Highlights">
+                    {highlights.map((highlight) => (
+                      <li className={styles.bookmarkRow} key={bookmarkIdentity(highlight)}>
+                        <button
+                          type="button"
+                          className={styles.bookmarkJump}
+                          aria-disabled={bookmarkBusy}
+                          onClick={() => void openBookmark(highlight, highlightUnavailable)}
+                        >
+                          <span className={styles.highlightText} lang={language}>{highlight.text}</span>
+                          <span className={styles.bookmarkPosition}>{highlight.percentage}% through the book</span>
+                        </button>
+                        <Button variant="ghost" className={styles.bookmarkRemove} aria-disabled={bookmarkBusy} onClick={() => void deleteHighlight(highlight)}>
+                          Remove<span className="sr-only"> highlight: {highlight.text.slice(0, 60)}</span>
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className={styles.emptyContents}>No highlights yet. Select text on a page to highlight it.</p>}
               </div>
             </DialogContent>
           </Dialog>
@@ -382,6 +453,19 @@ export default function BookReader({
 
       <div className={styles.pageArea} aria-busy={!isReady && !fatalError}>
         <div ref={pageHost} className={styles.pages} />
+        {selection && isReady && (
+          <Button
+            type="button"
+            className={styles.highlightAction}
+            aria-disabled={bookmarkBusy}
+            disabled={finishing}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => void highlightSelection()}
+          >
+            <Highlighter aria-hidden="true" /> Highlight
+          </Button>
+        )}
+        <span className="sr-only" role="status">{selection ? "Text selected. A Highlight button is available after the page." : highlightStatus}</span>
         {fatalError ? (
           <div className={styles.message} role="alert">
             <p>{fatalError}</p>

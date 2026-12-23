@@ -132,6 +132,20 @@
   touch-action: pan-y pinch-zoom;
 }
 
+.highlightAction {
+  position: absolute;
+  z-index: 2;
+  bottom: 0.65rem;
+  min-height: 2.75rem;
+  border-radius: 999px;
+  background: var(--reader-accent);
+  color: var(--reader-accent-ink);
+}
+
+.highlightAction:hover {
+  background: color-mix(in srgb, var(--reader-accent) 89%, var(--reader-paper));
+}
+
 .message {
   position: absolute;
   top: 42%;
@@ -335,6 +349,19 @@ button.chapter:hover,
 
 .bookmarkPosition {
   font-size: 0.82rem;
+}
+
+.highlightHeading {
+  margin: 1.1rem 0 0.4rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.highlightText {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 .bookmarkRemove {

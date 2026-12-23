@@ -1,4 +1,5 @@
 import type { Book } from "./catalog";
+import type { ReadingHighlight } from "./reading-log";
 import type { ReadingBookmark, ShelfEntry } from "./shelf";
 
 type ReadingMetadata = Pick<ShelfEntry, "book" | "progress" | "locator" | "updatedAt" | "lastReadAt"> & {
@@ -11,6 +12,8 @@ export type ShelfBackup = {
   reading: ReadingMetadata[];
   saved: Book[];
   bookmarks: ReadingBookmark[];
+  // Missing from backups made before highlights existed.
+  highlights?: ReadingHighlight[];
 };
 
 const idPattern = /^(?:g|bn)-[1-9]\d{0,8}$/;
@@ -82,6 +85,17 @@ function bookmark(value: unknown): ReadingBookmark {
   return { bookId, locator: position, percentage: progress, label, ...(note === undefined ? {} : { note }), positionFingerprint, createdAt };
 }
 
+function highlight(value: unknown): ReadingHighlight {
+  if (!record(value)) throw new Error(invalidBackup);
+  const { bookId, locator: position, text, percentage: progress, label, positionFingerprint, createdAt } = value;
+  if (typeof bookId !== "string" || !idPattern.test(bookId) || !locator(position) || !percentage(progress) || !date(createdAt) ||
+      typeof text !== "string" || !text.trim() || text.length > 2000 || (label !== undefined && typeof label !== "string") ||
+      (positionFingerprint !== undefined && (typeof positionFingerprint !== "string" || !positionFingerprint))) {
+    throw new Error(invalidBackup);
+  }
+  return { bookId, locator: position, text, percentage: progress, label, positionFingerprint, createdAt };
+}
+
 function readUnique<T>(array: unknown, parse: (value: unknown) => T, key: (value: T) => string) {
   if (!Array.isArray(array)) throw new Error(invalidBackup);
   const entries = array.map(parse);
@@ -98,5 +112,8 @@ export function parseShelfBackup(raw: string): ShelfBackup {
     reading: readUnique(value.reading, reading, item => item.book.id),
     saved: readUnique(value.saved, book, item => item.id),
     bookmarks: readUnique(value.bookmarks, bookmark, item => JSON.stringify([item.bookId, item.locator, item.positionFingerprint ?? ""])),
+    ...(value.highlights === undefined ? {} : {
+      highlights: readUnique(value.highlights, highlight, item => JSON.stringify([item.bookId, item.locator, item.positionFingerprint ?? ""])),
+    }),
   };
 }

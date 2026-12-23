@@ -225,6 +225,11 @@ a { text-underline-offset: 4px; }
 .resume-author { color: var(--muted-foreground); }
 .resume-progress { width: 100%; margin-block: 4px; }
 .reading-page .book-results { padding-bottom: 0; }
+.reading-stats { margin-top: 34px; padding-top: 22px; border-top: 1px solid var(--border); }
+.reading-stats h2 { font: 400 clamp(28px, 3vw, 36px)/1.05 var(--font-serif); }
+.reading-stats dl { display: flex; flex-wrap: wrap; gap: 12px 40px; margin: 14px 0 12px; }
+.reading-stats dt, .reading-stats p { color: var(--muted-foreground); font-size: 13px; }
+.reading-stats dd { margin: 2px 0 0; font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .book-dialog { max-width: min(92vw, 640px); max-height: min(85dvh, 740px); overflow: auto; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 7px; }

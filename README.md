@@ -1,6 +1,8 @@
 # Bookshelf
 
-Bookshelf brings together public-domain and openly licensed ebooks from Project Gutenberg and Bengali Wikisource. Download EPUBs in My Shelf, save books for later, and use Reading Now to resume. The reader works offline with adjustable typography, page bookmarks, and light, sepia, or dark paper. Bookshelf also has an app-wide dark mode. At the last page, **Finish book** clears the downloaded file and keeps the title and bookmarks in My Shelf.
+Bookshelf brings together public-domain and openly licensed ebooks from Project Gutenberg and Bengali Wikisource. Download EPUBs in My Shelf, save books for later, and use Reading Now to resume. The reader works offline with adjustable typography, page bookmarks, and light, sepia, or dark paper. Bookshelf also has an app-wide dark mode. At the last page, **Finish book** clears the downloaded file and keeps the title, bookmarks, and highlights in My Shelf.
+
+Select text on a page and choose **Highlight** to save the passage. Open or remove highlights from **Bookmarks** in the reader, or from the book’s details. They are included in the shelf backup. **Reading Now** shows reading time, days read, and books finished. Time counts only while a book is visible and in use, and stops after three minutes without activity. A day counts after one minute of reading. These statistics stay on the device and are not in the backup. Highlights and reading time use their own IndexedDB database, `bookshelf-reading-log`, so the existing shelf database is unchanged.
 
 ## Run locally
 

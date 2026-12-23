@@ -18,6 +18,7 @@ import {
   completeBook, getBookmarks, getReadingCopy, getSavedBooks, getShelf, removeBookmark, reuseFinishedDownload,
   saveBookmark, saveBookmarkNote, saveDownload, saveProgress, setBookSaved, shelfUpgradeBlockedEvent, type ReadingBookmark, type ShelfEntry,
 } from "@/lib/shelf";
+import { addHighlights, getHighlights, removeHighlight, type ReadingHighlight } from "@/lib/reading-log";
 import { useColorMode } from "@/lib/theme";
 import type { ShelfBackup } from "@/lib/shelf-backup";
 
@@ -36,6 +37,7 @@ const navigation = [
 ] as const;
 
 const noBookmarks: ReadingBookmark[] = [];
+const noHighlights: ReadingHighlight[] = [];
 
 function notifyShelfChange() {
   if (!("BroadcastChannel" in window)) return;
@@ -79,6 +81,7 @@ export function Bookshelf() {
   const [reading, setReading] = useState<ReadingCopy>();
   const [detail, setDetail] = useState<Book>();
   const [bookmarks, setBookmarks] = useState(new Map<string, ReadingBookmark[]>());
+  const [highlights, setHighlights] = useState(new Map<string, ReadingHighlight[]>());
   const bookmarkBookId = readingId ?? detail?.id;
 
   const refreshShelf = useCallback(() => Promise.all([getShelf(), getSavedBooks()]).then(
@@ -95,6 +98,11 @@ export function Bookshelf() {
   const refreshBookmarks = useCallback(async (bookId: string) => {
     const items = await getBookmarks(bookId);
     setBookmarks((stored) => new Map(stored).set(bookId, items));
+  }, []);
+
+  const refreshHighlights = useCallback(async (bookId: string) => {
+    const items = await getHighlights(bookId);
+    setHighlights((stored) => new Map(stored).set(bookId, items));
   }, []);
 
   useEffect(() => {
@@ -120,11 +128,22 @@ export function Bookshelf() {
         if (active) toast.error("Your bookmarks couldn’t be opened.", { id: "bookmark-error" });
       }
     }
+    async function loadHighlights() {
+      if (!bookmarkBookId) return;
+      try {
+        const items = await getHighlights(bookmarkBookId);
+        if (active) setHighlights((stored) => new Map(stored).set(bookmarkBookId, items));
+      } catch {
+        if (active) toast.error("Your highlights couldn’t be opened.", { id: "highlight-error" });
+      }
+    }
     function refresh() {
       void refreshShelf();
       void loadBookmarks();
+      void loadHighlights();
     }
     void loadBookmarks();
+    void loadHighlights();
     const updates = "BroadcastChannel" in window ? new BroadcastChannel("bookshelf-changes") : undefined;
     updates?.addEventListener("message", refresh);
     window.addEventListener("focus", refresh);
@@ -174,6 +193,7 @@ export function Bookshelf() {
 
   const activeCopy = reading?.id === readingId ? reading?.copy : undefined;
   const marks = bookmarkBookId ? bookmarks.get(bookmarkBookId) : undefined;
+  const bookHighlights = bookmarkBookId ? highlights.get(bookmarkBookId) : undefined;
 
   async function download(book: Book) {
     if (downloads.current.has(book.id)) return false;
@@ -242,6 +262,13 @@ export function Bookshelf() {
     await refreshBookmarks(mark.bookId);
     notifyShelfChange();
   }, [refreshBookmarks]);
+
+  const setHighlight = useCallback(async (highlight: ReadingHighlight, saved: boolean) => {
+    if (saved) await addHighlights([highlight]);
+    else await removeHighlight(highlight);
+    await refreshHighlights(highlight.bookId);
+    notifyShelfChange();
+  }, [refreshHighlights]);
 
   function showDetails(book: Book, trigger: HTMLButtonElement) {
     detailTrigger.current = trigger;
@@ -331,8 +358,10 @@ export function Bookshelf() {
             file={activeCopy.file}
             locator={activeCopy.entry.locator}
             bookmarks={marks ?? noBookmarks}
+            highlights={bookHighlights ?? noHighlights}
             initialBookmark={reading?.bookmark}
             onSetBookmark={setBookmark}
+            onSetHighlight={setHighlight}
             onProgress={updateProgress}
             onFinish={finish}
             onBack={goToShelf}
@@ -400,6 +429,7 @@ export function Bookshelf() {
                 saved={savedIds.has(detail.id)}
                 pending={pending.has(detail.id)}
                 marks={marks}
+                highlights={bookHighlights}
                 onRestoreFocus={(event) => {
                   event.preventDefault();
                   if (detailTrigger.current?.isConnected) detailTrigger.current.focus();
@@ -412,6 +442,9 @@ export function Bookshelf() {
                   await saveBookmarkNote(mark, note);
                   await refreshBookmarks(mark.bookId);
                   notifyShelfChange();
+                }}
+                onRemoveHighlight={(highlight) => {
+                  void setHighlight(highlight, false).catch(() => toast.error("The highlight couldn’t be removed."));
                 }}
                 onRemoveBookmark={(mark) => {
                   void setBookmark(mark, false).catch(() => toast.error("The bookmark couldn’t be removed."));

@@ -1,5 +1,6 @@
 import type { Book, Contents, EpubCFI, Location, NavItem, Rendition } from "epubjs";
 import type Section from "epubjs/types/section";
+import type { ReadingHighlight } from "@/lib/reading-log";
 import type { ReadingBookmark } from "@/lib/shelf";
 import { canOpenBookmark, fingerprintBookmarkPosition, isBookmarkOnPage, readPagePosition } from "./reader-position";
 
@@ -21,6 +22,8 @@ export type ReaderPage = ReturnType<typeof readPagePosition> & {
   fingerprintBookmark: (locator: string) => string | undefined;
 };
 
+export type ReaderSelection = { locator: string; text: string; positionFingerprint?: string };
+
 type ReaderOptions = {
   host: HTMLElement;
   file: Blob;
@@ -33,11 +36,15 @@ type ReaderOptions = {
   onPage: (page: ReaderPage) => void;
   onContents: (items: NavItem[]) => void;
   onBookmarkUnavailable: () => void;
+  onSelection: (selection: ReaderSelection | undefined) => void;
+  onActivity: () => void;
   onError: (message: string, fatal: boolean) => void;
 };
 
 const themeStyleId = "bookshelf-reading-style";
 const bengaliFontPath = "/fonts/noto-serif-bengali.woff2";
+const highlightStyle = { fill: "#e2b33c", "fill-opacity": "0.32", "mix-blend-mode": "normal" };
+const activityEvents = ["mousemove", "touchmove"];
 const interactive = "a[href], button, input, select, textarea, [contenteditable=true]";
 const keyboardControls = "input, select, textarea, [contenteditable=true], [role=slider], [role=combobox]";
 
@@ -186,6 +193,10 @@ export function openReader(options: ReaderOptions) {
   let observer: ResizeObserver | undefined;
   let action = Promise.resolve(false);
   let touchStart: { x: number; y: number } | undefined;
+  let highlights: ReadingHighlight[] = [];
+  // Highlights handed to EPUB.js, which redraws them whenever their chapter is rendered again.
+  const drawn = new Set<string>();
+  let selectionTimer: number | undefined;
   let lastReport: { locator: string; end: string; chapter?: NavItem; percentage: number | null } | undefined;
 
   const mount = document.createElement("div");
@@ -203,6 +214,49 @@ export function openReader(options: ReaderOptions) {
       return false;
     });
     return action;
+  }
+
+  function highlightId({ locator, positionFingerprint }: ReadingHighlight) {
+    return JSON.stringify([locator, positionFingerprint ?? ""]);
+  }
+
+  function drawHighlights(view: Rendition) {
+    const wanted = new Set(highlights.map(highlightId));
+    for (const id of drawn) {
+      if (wanted.has(id)) continue;
+      view.annotations.remove(JSON.parse(id)[0], "highlight");
+      drawn.delete(id);
+    }
+    // EPUB.js returns an array here, although its types say otherwise.
+    for (const contents of view.getContents() as unknown as Contents[]) {
+      const chapter = `epubcfi(${view.book.section(contents.sectionIndex).cfiBase}!`;
+      for (const highlight of highlights) {
+        const id = highlightId(highlight);
+        if (drawn.has(id) || !highlight.locator.startsWith(chapter)) continue;
+        try {
+          // Skip a passage that moved or changed in a replacement edition.
+          const range = contents.range(highlight.locator);
+          if (!range || (highlight.positionFingerprint && fingerprintBookmarkPosition(range) !== highlight.positionFingerprint)) continue;
+          view.annotations.highlight(highlight.locator, {}, undefined, "bookshelf-highlight", highlightStyle);
+          drawn.add(id);
+        } catch { /* The rest of the page stays readable without this highlight. */ }
+      }
+    }
+  }
+
+  function handleRendered() {
+    if (canceled || !rendition) return;
+    // A new chapter replaces the document that held the selection.
+    options.onSelection(undefined);
+    drawHighlights(rendition);
+  }
+
+  function handleSelected(locator: string, contents: Contents) {
+    if (canceled) return;
+    const text = contents.window.getSelection()?.toString().replace(/\s+/g, " ").trim();
+    if (!text) return;
+    window.clearTimeout(selectionTimer);
+    options.onSelection({ locator, text, positionFingerprint: fingerprintBookmarkPosition(contents.range(locator)) });
   }
 
   function currentChapter(view: Rendition, start: Location["start"]) {
@@ -243,6 +297,7 @@ export function openReader(options: ReaderOptions) {
     lastReport = { locator, end, chapter, percentage: position.percentage };
     const pageDocument = view.book.section(location.start.index).document;
     const cache = new Map<string, string | undefined>();
+    if (!ready) drawHighlights(view);
     ready = true;
     onPage({
       ...position,
@@ -264,11 +319,16 @@ export function openReader(options: ReaderOptions) {
     });
   }
 
+  function clearSelection() {
+    mount.querySelectorAll("iframe").forEach(({ contentWindow }) => contentWindow?.getSelection()?.removeAllRanges());
+  }
+
   function turnPage(direction: "next" | "prev") {
     enqueue(async (view) => {
       if (!current) return;
       const { atStart, atEnd, percentage } = readPagePosition(current.start, current.end, readableSpine);
       if ((direction === "prev" && atStart) || (direction === "next" && atEnd)) return;
+      clearSelection();
 
       const fromSupplement = percentage === null && readingLocator;
       const { page, total } = current.start.displayed;
@@ -371,9 +431,22 @@ export function openReader(options: ReaderOptions) {
       const frame = contents.window.frameElement;
       frame?.setAttribute("title", title);
       frame?.setAttribute("lang", language);
+      contents.document.addEventListener("selectionchange", () => {
+        window.clearTimeout(selectionTimer);
+        if (contents.document.getSelection()?.isCollapsed === false) return;
+        // Tapping the highlight button can clear the selection first on some phones.
+        selectionTimer = window.setTimeout(() => {
+          if (!canceled) options.onSelection(undefined);
+        }, 400);
+      });
     });
     rendition.on("relocated", reportLocation);
+    rendition.on("rendered", handleRendered);
+    rendition.on("selected", handleSelected);
+    for (const name of activityEvents) rendition.on(name, options.onActivity);
     rendition.on("keydown", handleKey);
+    rendition.on("keydown", options.onActivity);
+    rendition.on("touchstart", options.onActivity);
     rendition.on("touchstart", handleTouchStart);
     rendition.on("touchend", handleTouchEnd);
     window.addEventListener("keydown", handleKey);
@@ -435,12 +508,21 @@ export function openReader(options: ReaderOptions) {
       return enqueue((view) => displayBookmark(view, bookmark), false);
     },
     updateStyle,
+    setHighlights(items: ReadingHighlight[]) {
+      highlights = items;
+      void enqueue(async (view) => drawHighlights(view), false);
+    },
+    clearSelection,
     close() {
       if (canceled) return;
       canceled = true;
       observer?.disconnect();
       window.removeEventListener("keydown", handleKey);
+      window.clearTimeout(selectionTimer);
       rendition?.off("relocated", reportLocation);
+      rendition?.off("rendered", handleRendered);
+      rendition?.off("selected", handleSelected);
+      for (const name of [...activityEvents, "keydown", "touchstart"]) rendition?.off(name, options.onActivity);
       rendition?.off("keydown", handleKey);
       rendition?.off("touchstart", handleTouchStart);
       rendition?.off("touchend", handleTouchEnd);

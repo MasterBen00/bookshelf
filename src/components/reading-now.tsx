@@ -2,6 +2,7 @@
 
 import { ArrowRight, BookOpen, LibraryBig } from "lucide-react";
 import { BookCover } from "@/components/book-cover";
+import { ReadingStats } from "@/components/reading-stats";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import type { Book } from "@/lib/catalog";
@@ -71,6 +72,7 @@ export function ReadingNow({ entries, busy, onRead }: {
           </ul>
         </section>
       )}
+      {!busy && <ReadingStats finished={entries.filter(({ status }) => status === "finished").length} />}
     </main>
   );
 }

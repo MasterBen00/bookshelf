@@ -1,15 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDownToLine, Bookmark, BookOpen, ExternalLink, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Bookmark, BookOpen, ExternalLink, Highlighter, Trash2 } from "lucide-react";
 import { BookCover } from "@/components/book-cover";
 import { Button } from "@/components/ui/button";
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Book } from "@/lib/catalog";
+import type { ReadingHighlight } from "@/lib/reading-log";
 import { bookmarkIdentity, type ReadingBookmark } from "@/lib/shelf";
 
 export function BookDetails({
-  book, downloaded, retained, saved, pending, marks, onRestoreFocus, onRead, onDownload, onSetSaved, onRemoveBookmark, onSaveBookmarkNote,
+  book, downloaded, retained, saved, pending, marks, highlights, onRestoreFocus, onRead, onDownload, onSetSaved, onRemoveBookmark, onRemoveHighlight, onSaveBookmarkNote,
 }: {
   book: Book;
   downloaded: boolean;
@@ -17,11 +18,13 @@ export function BookDetails({
   saved: boolean;
   pending: boolean;
   marks?: ReadingBookmark[];
+  highlights?: ReadingHighlight[];
   onRestoreFocus: (event: Event) => void;
   onRead: (book: Book, mark?: ReadingBookmark) => void;
   onDownload: (book: Book) => Promise<boolean>;
   onSetSaved: (book: Book, saved: boolean) => void;
   onRemoveBookmark: (mark: ReadingBookmark) => void;
+  onRemoveHighlight: (highlight: ReadingHighlight) => void;
   onSaveBookmarkNote: (mark: ReadingBookmark, note: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState<string>();
@@ -101,6 +104,28 @@ export function BookDetails({
                     {noteError && <p role="alert">The note couldn’t be saved.</p>}
                   </form>
                 )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {highlights && highlights.length > 0 && (
+        <section className="detail-bookmarks" aria-labelledby="highlight-heading">
+          <h3 id="highlight-heading">Highlights</h3>
+          {!downloaded && !retained && <p>Download this book to open a highlighted passage.</p>}
+          <ul>
+            {highlights.map((highlight, index) => (
+              <li key={bookmarkIdentity(highlight)}>
+                <span className="bookmark-caption">
+                  <Highlighter size={15} aria-hidden="true" />
+                  <span>
+                    <span className="bookmark-detail-label" lang={book.language}>{highlight.text}</span>
+                    <small>{highlight.percentage}% through</small>
+                  </span>
+                </span>
+                {downloaded && <Button variant="outline" size="sm" aria-label={"Open highlight " + (index + 1)} onClick={() => onRead(book, highlight)}>Open</Button>}
+                {retained && <Button variant="outline" size="sm" disabled={pending} aria-label={"Open highlight " + (index + 1)} onClick={async () => { if (await onDownload(book)) onRead(book, highlight); }}>Open</Button>}
+                <Button variant="ghost" size="icon" aria-label={"Remove highlight " + (index + 1)} onClick={() => onRemoveHighlight(highlight)}><Trash2 /></Button>
               </li>
             ))}
           </ul>
