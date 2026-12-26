@@ -61,3 +61,7 @@ To check offline reading, open the built app while connected and download a book
 ## Book sources
 
 The catalog uses the [Project Gutenberg official metadata feed](https://www.gutenberg.org/ebooks/offline_catalogs.html) and [Bengali Wikisource’s reader-ready category](https://bn.wikisource.org/wiki/বিষয়শ্রেণী:পাঠকের_জন্য_প্রস্তুত). Each entry links to its source edition and rights information. When a provider temporarily cannot supply an edition, Bookshelf offers a retry. The bundled Pride and Prejudice and Jane Eyre EPUBs preserve the complete Project Gutenberg transcriptions and their license statements using GITenberg copies. Cover artwork for featured editions was generated for Bookshelf.
+
+## Licence
+
+The code is open source under the [MIT licence](LICENSE). The books and covers are not part of this licence and keep the terms of their sources.
